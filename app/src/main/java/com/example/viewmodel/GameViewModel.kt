@@ -653,6 +653,7 @@ class GameViewModel : ViewModel() {
                 pendingHarvest = null
             )
         }
+        syncDynamicAudio()
     }
 
     fun storeHarvestOrganInBioBank(option: HarvestMutationOption) {
@@ -700,6 +701,7 @@ class GameViewModel : ViewModel() {
             triggerBanner(outcome.message, "⚠️", 0xFFF59E0B)
         }
         _uiState.update { it.copy(player = player.copy()) }
+        syncDynamicAudio()
     }
 
     fun salvageBioBankOrgan(organId: String) {
@@ -720,6 +722,7 @@ class GameViewModel : ViewModel() {
             triggerBanner("Вилучено слот [${slot.title}]: +$bio біо / +$scrap брухту", "🔬", 0xFF94A3B8)
         }
         _uiState.update { it.copy(player = player.copy()) }
+        syncDynamicAudio()
     }
 
     fun stabilizeMutations() {
@@ -730,6 +733,7 @@ class GameViewModel : ViewModel() {
             SoundSynthesizer.playMutationChime()
             triggerBanner(outcome.message, "🩺", 0xFF22C55E)
             _uiState.update { it.copy(player = player.copy()) }
+            syncDynamicAudio()
         } else {
             triggerBanner(outcome.message, "⚠️", 0xFFF59E0B)
         }
@@ -908,6 +912,7 @@ class GameViewModel : ViewModel() {
                 storyChronicle = current.storyChronicle + record
             )
         }
+        syncDynamicAudio()
     }
 
     fun acquireMutation(mutation: Mutation, deductCosts: Boolean = true) {
@@ -931,6 +936,7 @@ class GameViewModel : ViewModel() {
                 isUpgrade = outcome.actionType == EvolutionActionType.UPGRADED_RANK
             )
             _uiState.update { it.copy(player = player.copy()) }
+            syncDynamicAudio()
         } else {
             triggerBanner(outcome.message, "⚠️", 0xFFEF4444)
         }
@@ -1105,13 +1111,24 @@ class GameViewModel : ViewModel() {
         return AmbientTrackProfile.fromBiome(biome)
     }
 
+    fun computeWhisperIntensity(): Float {
+        val state = _uiState.value
+        if (state.currentScreen == ScreenState.MAIN_MENU || state.currentScreen == ScreenState.GAME_OVER) {
+            return 0f
+        }
+        val stability = EvolutionEngine.evaluateStabilityScoreOnly(state.player)
+        return EvolutionEngine.whisperIntensityForStability(stability)
+    }
+
     private fun syncDynamicAudio() {
         val profile = resolveAudioProfile()
         val intensity = computeCombatIntensity()
+        val whisper = computeWhisperIntensity()
         val audio = _uiState.value.audioState
 
         AmbientAudioEngine.setProfile(profile)
         AmbientAudioEngine.setCombatIntensity(intensity)
+        AmbientAudioEngine.setWhisperIntensity(whisper)
         AmbientAudioEngine.setMusicVolume(audio.musicVolume)
         AmbientAudioEngine.setMuted(audio.isMuted)
         SoundSynthesizer.sfxVolume = audio.sfxVolume
@@ -1121,7 +1138,8 @@ class GameViewModel : ViewModel() {
             current.copy(
                 audioState = current.audioState.copy(
                     activeProfile = profile,
-                    combatIntensity = intensity
+                    combatIntensity = intensity,
+                    whisperIntensity = whisper
                 )
             )
         }

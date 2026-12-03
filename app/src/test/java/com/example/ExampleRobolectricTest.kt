@@ -1163,6 +1163,100 @@ class ExampleRobolectricTest {
             SoundSynthesizer.resetUiClickStatsForTest()
         }
     }
+
+    @Test
+    fun `evolution engine maps stability to procedural whisper intensity monotonically`() {
+        assertEquals(0f, com.example.engine.EvolutionEngine.whisperIntensityForStability(100), 0.0001f)
+        assertEquals(0f, com.example.engine.EvolutionEngine.whisperIntensityForStability(75), 0.0001f)
+
+        val at60 = com.example.engine.EvolutionEngine.whisperIntensityForStability(60)
+        val at35 = com.example.engine.EvolutionEngine.whisperIntensityForStability(35)
+        val at20 = com.example.engine.EvolutionEngine.whisperIntensityForStability(20)
+        val at10 = com.example.engine.EvolutionEngine.whisperIntensityForStability(10)
+        val at0 = com.example.engine.EvolutionEngine.whisperIntensityForStability(0)
+
+        assertTrue("Expected subtle whisper at 60%, got $at60", at60 in 0.05f..0.40f)
+        assertTrue("Expected louder whisper at 35% ($at35) > 60% ($at60)", at35 > at60)
+        assertTrue("Expected strained whisper <= 0.78 at 20%, got $at20", at20 in 0.70f..0.78f)
+        assertTrue("Expected collapse peak >= 0.82 below 20%, got $at10", at10 >= 0.82f)
+        assertEquals(1.0f, at0, 0.001f)
+    }
+
+    @Test
+    fun `ambient drone synthesizer blends procedural low-frequency whispers governed by music volume and mute`() {
+        val baseSynth = com.example.engine.AmbientDroneSynthesizer(sampleRate = 22050)
+        val whisperSynth = com.example.engine.AmbientDroneSynthesizer(sampleRate = 22050)
+        baseSynth.setProfile(AmbientTrackProfile.VOID_MENU)
+        whisperSynth.setProfile(AmbientTrackProfile.VOID_MENU)
+        baseSynth.setMusicVolume(0.85f)
+        whisperSynth.setMusicVolume(0.85f)
+        baseSynth.setWhisperIntensity(0f)
+        whisperSynth.setWhisperIntensity(1.0f)
+
+        val baseBuf = ShortArray(1024)
+        val whisperBuf = ShortArray(1024)
+        repeat(45) {
+            baseSynth.renderBuffer(baseBuf)
+            whisperSynth.renderBuffer(whisperBuf)
+        }
+
+        assertEquals(0f, baseSynth.currentSmoothedWhisperIntensity, 0.001f)
+        assertTrue(
+            "Smoothed whisper intensity should ramp near 1.0 (got ${whisperSynth.currentSmoothedWhisperIntensity})",
+            whisperSynth.currentSmoothedWhisperIntensity > 0.85f
+        )
+
+        var maxDelta = 0
+        for (i in baseBuf.indices) {
+            val delta = kotlin.math.abs(whisperBuf[i].toInt() - baseBuf[i].toInt())
+            if (delta > maxDelta) maxDelta = delta
+        }
+        assertTrue("Procedural whispers should noticeably modulate PCM output (maxDelta=$maxDelta)", maxDelta > 300)
+
+        // Mute suppresses both ambient drone and whisper layer
+        whisperSynth.setMuted(true)
+        val mutedBuf = ShortArray(2048)
+        repeat(8) { whisperSynth.renderBuffer(mutedBuf) }
+        val peakMuted = mutedBuf.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Muting must silence whisper layer too (peak=$peakMuted)", peakMuted < 20)
+    }
+
+    @Test
+    fun `game viewmodel syncs whisper intensity dynamically with mutation stability and stabilization`() {
+        val vm = com.example.viewmodel.GameViewModel()
+        assertEquals(0f, vm.uiState.value.audioState.whisperIntensity, 0.001f)
+
+        vm.startNewGame(Archetype.IRON_DESERTER)
+        assertEquals(0f, vm.uiState.value.audioState.whisperIntensity, 0.001f)
+        assertFalse(vm.uiState.value.audioState.isWhispersActive)
+
+        val player = vm.uiState.value.player
+        player.biomass = 120
+        player.scrap = 120
+        player.sanity = 32
+        player.corruption = 45
+        player.activeMutations.clear()
+
+        val eye = MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }
+        val piston = MutationCatalog.allMutations.first { it.id == "mut_hydraulic_piston" }
+        val bloodSigil = MutationCatalog.allMutations.first { it.id == "mut_blood_inscription" }
+
+        vm.acquireMutation(eye, deductCosts = false)
+        vm.acquireMutation(piston, deductCosts = false)
+        val midWhisper = vm.uiState.value.audioState.whisperIntensity
+        assertTrue("Strained/unstable organism should activate whispers (got $midWhisper)", midWhisper > 0.25f)
+        assertTrue(vm.uiState.value.audioState.isWhispersActive)
+
+        // Crossing into < 20% stability pushes whisper intensity to collapse peak (>= 0.82)
+        vm.acquireMutation(bloodSigil, deductCosts = false)
+        val peakWhisper = vm.uiState.value.audioState.whisperIntensity
+        assertTrue("Expected collapse-tier whisper intensity >= 0.82, got $peakWhisper", peakWhisper >= 0.82f)
+
+        // Stabilizing reduces whisper intensity promptly
+        vm.stabilizeMutations()
+        val afterStabilize = vm.uiState.value.audioState.whisperIntensity
+        assertTrue("Expected whispers to subside after stabilization ($afterStabilize < $peakWhisper)", afterStabilize < peakWhisper)
+    }
 }
 
 

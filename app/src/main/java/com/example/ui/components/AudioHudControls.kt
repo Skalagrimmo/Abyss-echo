@@ -118,6 +118,31 @@ fun TrackIndicatorPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val isWhispersOn = audioState.isWhispersActive && !audioState.isMuted
+            if (isWhispersOn) {
+                val whisperPct = (audioState.whisperIntensity * 100).roundToInt()
+                val whisperColor = when {
+                    audioState.whisperIntensity >= 0.80f -> BloodCrimson
+                    audioState.whisperIntensity >= 0.45f -> SlagEmber
+                    else -> EldritchViolet
+                }
+                Box(
+                    modifier = Modifier
+                        .testTag("hud_whisper_badge")
+                        .background(whisperColor.copy(alpha = 0.22f), CutCornerShape(3.dp))
+                        .border(1.dp, whisperColor, CutCornerShape(3.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "🤫 $whisperPct%",
+                        color = whisperColor,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
             if (isSurging) {
                 Box(
                     modifier = Modifier
@@ -311,6 +336,58 @@ fun AudioMixerPanel(
                 Text(
                     text = if (audioState.isCombatSurgeActive) "⚡ АКТИВНИЙ ($tensionPct%)" else "СПОКІЙ ($tensionPct%)",
                     color = if (audioState.isCombatSurgeActive) BloodCrimson else ToxicGreen,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            val whisperPct = (audioState.whisperIntensity * 100).roundToInt()
+            val whisperLabel: String
+            val whisperColor: Color
+            if (audioState.isMuted || audioState.musicVolume <= 0.01f) {
+                whisperLabel = "ВИМКНЕНО ($whisperPct%)"
+                whisperColor = AshGrey
+            } else {
+                when {
+                    !audioState.isWhispersActive -> {
+                        whisperLabel = "ТИША (0%)"
+                        whisperColor = ToxicGreen
+                    }
+                    audioState.whisperIntensity >= 0.80f -> {
+                        whisperLabel = "КОЛАПС ($whisperPct%)"
+                        whisperColor = BloodCrimson
+                    }
+                    audioState.whisperIntensity >= 0.45f -> {
+                        whisperLabel = "ТРИВОГА ($whisperPct%)"
+                        whisperColor = SlagEmber
+                    }
+                    else -> {
+                        whisperLabel = "ПОМІРНИЙ ($whisperPct%)"
+                        whisperColor = EldritchViolet
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("mixer_whisper_telemetry")
+                    .background(VoidBlack.copy(alpha = 0.7f), CutCornerShape(3.dp))
+                    .border(1.dp, BorderMetal, CutCornerShape(3.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ШАР ШЕПОТІВ (СТАБ.):",
+                    color = AshGrey,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = whisperLabel,
+                    color = whisperColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace

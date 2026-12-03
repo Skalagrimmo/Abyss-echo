@@ -38,6 +38,7 @@ enum class AmbientTrackProfile(
 data class AudioUiState(
     val activeProfile: AmbientTrackProfile = AmbientTrackProfile.VOID_MENU,
     val combatIntensity: Float = 0f,
+    val whisperIntensity: Float = 0f,
     val musicVolume: Float = 0.75f,
     val sfxVolume: Float = 0.85f,
     val isMuted: Boolean = false,
@@ -45,4 +46,7 @@ data class AudioUiState(
 ) {
     val isCombatSurgeActive: Boolean
         get() = combatIntensity >= 0.35f
+
+    val isWhispersActive: Boolean
+        get() = whisperIntensity >= 0.05f
 }

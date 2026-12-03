@@ -31,6 +31,10 @@ class AmbientDroneSynthesizer(
     private var smoothedCombatIntensity: Float = 0f
     private val intensityStep: Float = 1f / (sampleRate * 1.2f)
 
+    private var targetWhisperIntensity: Float = 0f
+    private var smoothedWhisperIntensity: Float = 0f
+    private val whisperStep: Float = 1f / (sampleRate * 1.4f)
+
     private var targetVolume: Float = 0.75f
     private var smoothedVolume: Float = 0.75f
     private var isMuted: Boolean = false
@@ -46,6 +50,18 @@ class AmbientDroneSynthesizer(
     private var phaseLfoBreath = 0.0
     private var phaseTremolo = 0.0
 
+    // Procedural low-frequency whisper engine state (formant breath + sub-harmonic sighs + rustle)
+    private var whisperSighPhaseA = 0.0
+    private var whisperSighPhaseB = 0.0
+    private var whisperCadencePhase = 0.0
+    private var whisperDriftPhase = 0.0
+    private var whisperBurstEnv = 0.0
+    private var whisperBurstCooldown = 0
+    private var formantLowOut = 0.0
+    private var formantLowPrev = 0.0
+    private var formantMidBp = 0.0
+    private var formantMidLp = 0.0
+
     // Deterministic LCG + low-pass state for filtered wind/steam/furnace noise
     private var noiseSeed: Long = 0x5DEECE66DL
     private var lpNoiseState: Double = 0.0
@@ -54,6 +70,7 @@ class AmbientDroneSynthesizer(
     val currentProfile: AmbientTrackProfile get() = targetProfile
     val currentCrossfadeProgress: Float get() = crossfadeProgress
     val currentSmoothedIntensity: Float get() = smoothedCombatIntensity
+    val currentSmoothedWhisperIntensity: Float get() = smoothedWhisperIntensity
 
     fun setProfile(profile: AmbientTrackProfile) {
         if (profile != targetProfile) {
@@ -65,6 +82,10 @@ class AmbientDroneSynthesizer(
 
     fun setCombatIntensity(intensity: Float) {
         targetCombatIntensity = intensity.coerceIn(0f, 1f)
+    }
+
+    fun setWhisperIntensity(intensity: Float) {
+        targetWhisperIntensity = intensity.coerceIn(0f, 1f)
     }
 
     fun setMusicVolume(volume: Float) {
@@ -93,6 +114,10 @@ class AmbientDroneSynthesizer(
             val intensityDiff = targetCombatIntensity - smoothedCombatIntensity
             smoothedCombatIntensity += intensityDiff.coerceIn(-intensityStep, intensityStep)
 
+            // Smooth whisper intensity tracking
+            val whisperDiff = targetWhisperIntensity - smoothedWhisperIntensity
+            smoothedWhisperIntensity += whisperDiff.coerceIn(-whisperStep, whisperStep)
+
             // Smooth volume and lifecycle envelope
             val effTargetVol = if (isMuted || isPaused) 0f else targetVolume
             val volDiff = effTargetVol - smoothedVolume
@@ -118,8 +143,9 @@ class AmbientDroneSynthesizer(
             phaseTremolo = (phaseTremolo + twoPi * (2.6 + smoothedCombatIntensity * 2.8) * invSampleRate) % twoPi
 
             val intensity = smoothedCombatIntensity.toDouble()
+            val whisperLevel = smoothedWhisperIntensity.toDouble()
 
-            val sampleDouble = if (crossfadeProgress >= 0.9999f) {
+            val baseSample = if (crossfadeProgress >= 0.9999f) {
                 synthesizeProfileSample(targetProfile, intensity, invSampleRate, twoPi)
             } else {
                 // Equal-power / smooth cosine crossfade between previous & new tier
@@ -130,12 +156,70 @@ class AmbientDroneSynthesizer(
                 sPrev * fadeOut + sNext * fadeIn
             }
 
+            val whisperSample = if (whisperLevel > 0.002) {
+                synthesizeWhisperSample(whisperLevel, whiteNoise, invSampleRate, twoPi)
+            } else {
+                0.0
+            }
+
+            val combined = baseSample * (1.0 - whisperLevel * 0.16) + whisperSample
+
             // Soft limiter + 16-bit subtle retro quantization warmth
-            val scaled = tanh(sampleDouble * 1.15) * smoothedVolume * lifecycleGain * 13500.0
+            val scaled = tanh(combined * 1.15) * smoothedVolume * lifecycleGain * 13500.0
             // 16-bit PCM quantization with faint 12-bit grit during intense crucible/steel swells
             val rawInt = scaled.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             out[i] = rawInt.toShort()
         }
+    }
+
+    private fun synthesizeWhisperSample(
+        whisperLevel: Double,
+        whiteNoise: Double,
+        invSampleRate: Double,
+        twoPi: Double
+    ): Double {
+        // Organic breath cadence speeds up slightly as instability deepens (0.32 Hz -> 0.85 Hz)
+        val cadenceHz = 0.32 + whisperLevel * 0.53
+        whisperCadencePhase = (whisperCadencePhase + twoPi * cadenceHz * invSampleRate) % twoPi
+        whisperDriftPhase = (whisperDriftPhase + twoPi * 0.11 * invSampleRate) % twoPi
+
+        // Stochastic syllabic murmur burst envelope
+        if (whisperBurstCooldown > 0) {
+            whisperBurstCooldown--
+        } else if ((noiseSeed ushr 51) < (2L + (whisperLevel * 5.0).toLong())) {
+            whisperBurstEnv = 0.65 + whisperLevel * 0.35
+            whisperBurstCooldown = (sampleRate * (0.16 - whisperLevel * 0.07)).toInt().coerceAtLeast(600)
+        }
+        whisperBurstEnv *= 0.99935
+
+        // Breathy vowel envelope combining slow cadence + burst contour
+        val breathGate = (0.30 + 0.70 * (0.5 + 0.5 * sin(whisperCadencePhase))) *
+            (0.45 + 0.55 * whisperBurstEnv)
+
+        // Formant 1: chest/throat low breath resonance (~115..165 Hz)
+        val f1Cutoff = (twoPi * (128.0 + sin(whisperDriftPhase) * 26.0) * invSampleRate).coerceIn(0.01, 0.35)
+        val lpNext = formantLowOut + f1Cutoff * (whiteNoise - formantLowOut)
+        val lpDiff = lpNext - formantLowPrev * 0.92
+        formantLowPrev = lpNext
+        formantLowOut = lpNext
+
+        // Formant 2: muted whispered rustle band (~360..580 Hz) via state-variable bandpass
+        val f2Coeff = (2.0 * sin(PI * (430.0 + cos(whisperCadencePhase) * 95.0) * invSampleRate)).coerceIn(0.03, 0.35)
+        val qDamp = 0.28
+        val highPass = whiteNoise - formantMidLp - qDamp * formantMidBp
+        formantMidBp += f2Coeff * highPass
+        formantMidLp += f2Coeff * formantMidBp
+
+        // Sub-harmonic sigh oscillators (drifting ~58 Hz & dissonant ~87 Hz -> minor 2nd swell at collapse)
+        val sighPitchA = 58.0 - 9.0 * sin(whisperCadencePhase) + sin(whisperDriftPhase) * 3.5
+        val sighPitchB = 87.2 + (whisperLevel * 5.4) * cos(whisperDriftPhase)
+        whisperSighPhaseA = (whisperSighPhaseA + twoPi * sighPitchA * invSampleRate) % twoPi
+        whisperSighPhaseB = (whisperSighPhaseB + twoPi * sighPitchB * invSampleRate) % twoPi
+
+        val sighVoice = sin(whisperSighPhaseA) * 0.55 + sin(whisperSighPhaseB) * (0.18 + 0.34 * whisperLevel)
+        val formantBreath = lpDiff * 1.45 + formantMidBp * 0.38
+
+        return (formantBreath * 0.62 + sighVoice * 0.42) * breathGate * whisperLevel * 0.92
     }
 
     private fun synthesizeProfileSample(
@@ -290,6 +374,10 @@ object AmbientAudioEngine {
 
     fun setCombatIntensity(intensity: Float) {
         synthesizer.setCombatIntensity(intensity)
+    }
+
+    fun setWhisperIntensity(intensity: Float) {
+        synthesizer.setWhisperIntensity(intensity)
     }
 
     fun setMusicVolume(volume: Float) {

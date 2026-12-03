@@ -361,6 +361,24 @@ object EvolutionEngine {
 
     fun isOverheated(report: OrganismStabilityReport): Boolean = report.overallPercent < 20
 
+    /**
+     * Smoothly maps organism stability (0..100%) to procedural whisper intensity (0.0..1.0):
+     * - >= 75%: silent (0.0)
+     * - 74..20%: smooth quadratic ramp from ~0.02 up to 0.78
+     * - < 20% (Collapse/Overheat): 0.82 rising to 1.0 peak
+     */
+    fun whisperIntensityForStability(stabilityPercent: Int): Float {
+        val clamped = stabilityPercent.coerceIn(0, 100)
+        if (clamped >= 75) return 0f
+        return if (clamped >= 20) {
+            val t = (75 - clamped) / 55f
+            (0.08f * t + 0.70f * t * t).coerceIn(0f, 0.78f)
+        } else {
+            val t = (20 - clamped) / 20f
+            (0.82f + 0.18f * t).coerceIn(0.82f, 1.0f)
+        }
+    }
+
     fun evaluateStability(player: Player): OrganismStabilityReport {
         val synergies = computeBranchSynergies(player)
         val activeCategories = player.activeMutations.map { it.category }.distinct()
@@ -481,7 +499,7 @@ object EvolutionEngine {
         )
     }
 
-    private fun evaluateStabilityScoreOnly(player: Player): Int {
+    fun evaluateStabilityScoreOnly(player: Player): Int {
         val synergies = computeBranchSynergies(player)
         val activeBranchCount = player.activeMutations.map { it.category }.distinct().size
         val corruptionLoad = (player.corruption * 0.55f).toInt()
