@@ -1340,6 +1340,72 @@ class ExampleRobolectricTest {
         assertEquals(setOf(MutationSlot.ARMS, MutationSlot.CORE, MutationSlot.TORSO), branchGraph.highlightedSlots)
         assertTrue(branchGraph.links.all { it.isFocused })
     }
+
+    @Test
+    fun `applyHarvestMutation syncs dynamic audio on resource salvage and triggers overheat pulse below 20 percent`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        val prevVol = SoundSynthesizer.sfxVolume
+        try {
+            SoundSynthesizer.isMuted = false
+            SoundSynthesizer.sfxVolume = 0.85f
+            SoundSynthesizer.resetUiClickStatsForTest()
+
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            val player = vm.uiState.value.player
+            player.sanity = 60
+            player.corruption = 20
+            player.activeMutations.clear()
+
+            // 1. Resource salvage raises corruption & drops sanity -> whisperIntensity must sync immediately
+            val beforeWhisper = vm.uiState.value.audioState.whisperIntensity
+            val salvageOption = HarvestMutationOption(
+                title = "Вичавити шлакову кров",
+                subtitle = "+15 брухту, але спотворює",
+                corruptionDelta = 35,
+                sanityDelta = -20,
+                bonusScrap = 15,
+                isResourceSalvage = true
+            )
+            vm.applyHarvestMutation(salvageOption)
+            val afterSalvageWhisper = vm.uiState.value.audioState.whisperIntensity
+            assertTrue(
+                "Resource salvage must sync whisper intensity (before=$beforeWhisper, after=$afterSalvageWhisper)",
+                afterSalvageWhisper > beforeWhisper
+            )
+            assertFalse(com.example.engine.EvolutionEngine.isOverheated(vm.uiState.value.player))
+
+            // 2. Harvest organ integration crossing < 20% stability triggers overheat pulse & peak whispers
+            SoundSynthesizer.resetUiClickStatsForTest()
+            val playerAfterSalvage = vm.uiState.value.player
+            playerAfterSalvage.sanity = 28
+            playerAfterSalvage.corruption = 55
+            playerAfterSalvage.activeMutations.add(
+                MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }.copy(tier = 2, isAcquired = true)
+            )
+            assertFalse(com.example.engine.EvolutionEngine.isOverheated(playerAfterSalvage))
+
+            val harvestOrgan = HarvestMutationOption(
+                title = "Серце Титана",
+                subtitle = "Орган Горнила",
+                bonusMaxHp = 25,
+                corruptionDelta = 25,
+                sanityDelta = -10,
+                slot = MutationSlot.CORE,
+                category = MutationCategory.OCCULT_SIGIL,
+                trait = EvolutionTrait.TITAN_CORE,
+                isResourceSalvage = false
+            )
+            vm.applyHarvestMutation(harvestOrgan)
+            assertTrue(com.example.engine.EvolutionEngine.isOverheated(vm.uiState.value.player))
+            assertEquals(1, SoundSynthesizer.overheatPulseCount)
+            assertTrue(vm.uiState.value.audioState.whisperIntensity >= 0.82f)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+            SoundSynthesizer.sfxVolume = prevVol
+            SoundSynthesizer.resetUiClickStatsForTest()
+        }
+    }
 }
 
 

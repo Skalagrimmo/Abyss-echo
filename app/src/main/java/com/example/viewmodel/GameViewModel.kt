@@ -578,6 +578,7 @@ class GameViewModel : ViewModel() {
     fun applyHarvestMutation(option: HarvestMutationOption) {
         val harvest = _uiState.value.pendingHarvest
         val player = _uiState.value.player
+        val wasOverheated = EvolutionEngine.isOverheated(player)
 
         if (option.isResourceSalvage) {
             player.corruption = (player.corruption + option.corruptionDelta).coerceIn(0, player.maxCorruption)
@@ -587,6 +588,9 @@ class GameViewModel : ViewModel() {
             player.biomass += option.bonusBiomass
 
             SoundSynthesizer.playMutationChime()
+            if (!wasOverheated && EvolutionEngine.isOverheated(player)) {
+                SoundSynthesizer.playOverheatPulse()
+            }
             triggerBanner("Перероблено: ${option.title}", "⚗️", 0xFF22C55E)
             _uiState.update { current ->
                 current.copy(
@@ -594,6 +598,7 @@ class GameViewModel : ViewModel() {
                     pendingHarvest = null
                 )
             }
+            syncDynamicAudio()
             return
         }
 
@@ -647,6 +652,9 @@ class GameViewModel : ViewModel() {
         }
 
         SoundSynthesizer.playMutationChime()
+        if (outcome.success && !wasOverheated && EvolutionEngine.isOverheated(player)) {
+            SoundSynthesizer.playOverheatPulse()
+        }
         _uiState.update { current ->
             current.copy(
                 player = player.copy(),
