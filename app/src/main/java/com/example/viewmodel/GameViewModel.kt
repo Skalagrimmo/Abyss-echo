@@ -963,7 +963,7 @@ class GameViewModel : ViewModel() {
             instabilityEffect.message?.let { triggerBanner(it, "☣️", fxColor) }
         }
 
-        val sinOutcome = EvolutionEngine.progressOverheatSinsOnTurn(player, _uiState.value.turnCount + 1)
+        val sinOutcome = EvolutionEngine.progressOverheatSinsOnTurn(player, _uiState.value.turnCount)
         if (sinOutcome.engravedSin != null) {
             SoundSynthesizer.playOverheatPulse()
             addFloatingFx(player.pos.x, player.pos.y, "⛧ ${sinOutcome.engravedSin.type.title}", 0xFFA855F7)
@@ -978,7 +978,6 @@ class GameViewModel : ViewModel() {
 
         _uiState.update { current ->
             current.copy(
-                turnCount = current.turnCount + 1,
                 player = player.copy(),
                 enemies = dungeon.enemies.filter { !it.isDead },
                 activeProps = dungeon.props.filter { !it.isDead },
