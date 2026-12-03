@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -57,9 +59,21 @@ fun EvolutionSheet(
     }
     var selectedCategory by remember { mutableStateOf<MutationCategory?>(null) }
     var inspectedSlot by remember { mutableStateOf<MutationSlot?>(null) }
+    var focusTarget by remember { mutableStateOf<EvolutionFocusTarget>(EvolutionFocusTarget.None) }
+    var slotsRowLeftPx by remember { mutableStateOf(0f) }
+    var slotsRowWidthPx by remember { mutableStateOf(0f) }
+    val slotAnchorXFractions = remember { mutableStateMapOf<MutationSlot, Float>() }
 
     val synergies = remember(player.activeMutations.toList()) {
         EvolutionEngine.computeBranchSynergies(player)
+    }
+    val synergyGraph = remember(
+        player.activeMutations.toList(),
+        player.corruption,
+        player.sanity,
+        focusTarget
+    ) {
+        EvolutionEngine.analyzeSynergyLinks(player, focusTarget)
     }
     val stabilityReport = remember(
         player.activeMutations.toList(),
@@ -171,33 +185,72 @@ fun EvolutionSheet(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Anatomical Slots (5 Slots with Tier I-III, Stability Micro-Bar & Interactive Inspector)
+        // Anatomical Slots (5 Slots with Tier I-III, Stability Micro-Bar & Interactive Synergy Circuit)
         Text(
-            text = "АНАТОМІЧНІ СЛОТИ (${player.activeMutations.size}/5) — НАТИСНІТЬ ДЛЯ ОГЛЯДУ:",
+            text = "АНАТОМІЧНІ СЛОТИ (${player.activeMutations.size}/5) — ЗВ'ЯЗКИ СИНЕРГІЙ:",
             color = AshGrey,
             fontSize = 10.sp,
             fontFamily = FontFamily.Monospace
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
+        SynergyConduitRail(
+            report = synergyGraph,
+            focusTarget = focusTarget,
+            slotAnchorXFractions = slotAnchorXFractions
+        )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    slotsRowLeftPx = coords.positionInRoot().x
+                    slotsRowWidthPx = coords.size.width.toFloat()
+                },
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             MutationSlot.entries.forEach { slot ->
                 val activeInSlot = player.activeMutations.find { it.slot == slot }
+                val isSlotFocused = inspectedSlot == slot ||
+                    (focusTarget as? EvolutionFocusTarget.SelectedSlot)?.slot == slot
                 AnimatedAnatomicalSlotCard(
                     slot = slot,
                     activeMutation = activeInSlot,
-                    isInspected = inspectedSlot == slot,
+                    isInspected = isSlotFocused,
                     pulseFx = activeSlotPulse,
                     stabilityReport = stabilityReport.slotReports[slot],
+                    isSynergyHighlighted = slot in synergyGraph.highlightedSlots,
+                    isSynergyConflict = slot in synergyGraph.conflictingSlots,
                     onClick = {
-                        inspectedSlot = if (inspectedSlot == slot) null else slot
+                        SoundSynthesizer.playUiClick()
+                        val togglingOff = (focusTarget as? EvolutionFocusTarget.SelectedSlot)?.slot == slot
+                        if (togglingOff) {
+                            focusTarget = EvolutionFocusTarget.None
+                            inspectedSlot = null
+                        } else {
+                            focusTarget = EvolutionFocusTarget.SelectedSlot(slot)
+                            inspectedSlot = slot
+                        }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            if (slotsRowWidthPx > 1f) {
+                                val centerX = coords.positionInRoot().x + coords.size.width * 0.5f
+                                slotAnchorXFractions[slot] = ((centerX - slotsRowLeftPx) / slotsRowWidthPx).coerceIn(0.02f, 0.98f)
+                            }
+                        }
                 )
             }
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        SynergyTelemetryBar(
+            report = synergyGraph,
+            focusTarget = focusTarget,
+            onClearFocus = {
+                SoundSynthesizer.playUiClick()
+                focusTarget = EvolutionFocusTarget.None
+                inspectedSlot = null
+            }
+        )
 
         // Expanded Slot Inspector with Per-Slot Stability Diagnostic
         val inspectedMutation = inspectedSlot?.let { s -> player.activeMutations.find { it.slot == s } }
@@ -265,6 +318,7 @@ fun EvolutionSheet(
                             onClick = {
                                 onRemoveSlot(inspectedMutation.slot)
                                 inspectedSlot = null
+                                focusTarget = EvolutionFocusTarget.None
                             },
                             color = BloodCrimson,
                             textColor = BoneIvory,
@@ -289,16 +343,39 @@ fun EvolutionSheet(
                     MutationCategory.OCCULT_SIGIL -> EldritchViolet
                 }
                 val isActive = syn.minorActive || syn.apexActive
+                val isBranchFocused = (focusTarget as? EvolutionFocusTarget.SelectedBranch)?.category == syn.category
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("synergy_badge_${syn.category.name.lowercase()}")
                         .clip(CutCornerShape(4.dp))
-                        .background(if (isActive) synColor.copy(alpha = 0.14f) else AbyssalDark)
+                        .background(
+                            when {
+                                isBranchFocused -> synColor.copy(alpha = 0.28f)
+                                isActive -> synColor.copy(alpha = 0.14f)
+                                else -> AbyssalDark
+                            }
+                        )
                         .border(
-                            1.dp,
-                            if (syn.apexActive) synColor else if (syn.minorActive) synColor.copy(alpha = 0.7f) else BorderMetal,
+                            if (isBranchFocused) 2.dp else 1.dp,
+                            when {
+                                isBranchFocused -> BoneIvory
+                                syn.apexActive -> synColor
+                                syn.minorActive -> synColor.copy(alpha = 0.7f)
+                                else -> BorderMetal
+                            },
                             CutCornerShape(4.dp)
                         )
+                        .clickable {
+                            SoundSynthesizer.playUiClick()
+                            inspectedSlot = null
+                            focusTarget = if (isBranchFocused) {
+                                EvolutionFocusTarget.None
+                            } else {
+                                EvolutionFocusTarget.SelectedBranch(syn.category)
+                            }
+                        }
                         .padding(6.dp)
                 ) {
                     Column {
@@ -418,7 +495,14 @@ fun EvolutionSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     items(player.harvestedOrgans, key = { it.id }) { organ ->
-                        val preview = EvolutionEngine.previewIntegration(player, organ.toMutation())
+                        val organMut = organ.toMutation()
+                        val preview = EvolutionEngine.previewIntegration(player, organMut)
+                        val cardHint = EvolutionEngine.evaluateCandidateSynergyHint(player, organMut)
+                        val isCardSelected = (focusTarget as? EvolutionFocusTarget.SelectedMutation)
+                            ?.let { it.fromBioBank && it.mutation.id == organMut.id && it.mutation.name == organMut.name } == true
+                        val matchesBranchFilter = (focusTarget as? EvolutionFocusTarget.SelectedBranch)?.category == organ.category
+                        val matchesSlotFocus = (focusTarget as? EvolutionFocusTarget.SelectedSlot)?.slot == organ.slot
+
                         val branchColor = when (organ.category) {
                             MutationCategory.CHTHONIC_FLESH -> ToxicGreen
                             MutationCategory.IRON_CYBERNETICS -> ForgeAmber
@@ -432,9 +516,25 @@ fun EvolutionSheet(
                         }
 
                         PixelCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            borderColor = branchColor,
-                            backgroundColor = SurfaceIron
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("card_biobank_${organ.id}")
+                                .clickable {
+                                    SoundSynthesizer.playUiClick()
+                                    inspectedSlot = null
+                                    focusTarget = if (isCardSelected) {
+                                        EvolutionFocusTarget.None
+                                    } else {
+                                        EvolutionFocusTarget.SelectedMutation(organMut, fromBioBank = true)
+                                    }
+                                },
+                            borderColor = when {
+                                isCardSelected -> BoneIvory
+                                matchesBranchFilter || matchesSlotFocus -> SanityCyan
+                                else -> branchColor
+                            },
+                            borderWidth = if (isCardSelected) 2.5.dp else 2.dp,
+                            backgroundColor = if (isCardSelected) SurfaceVariantIron else SurfaceIron
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -470,10 +570,16 @@ fun EvolutionSheet(
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            CandidateSynergyHintRow(
+                                hint = cardHint,
+                                branchColor = branchColor,
+                                isSelected = isCardSelected
+                            )
                             if (canIntegrate) {
                                 val organDelta = EvolutionEngine.previewStabilityDelta(
                                     player = player,
-                                    candidate = organ.toMutation(),
+                                    candidate = organMut,
                                     deductCosts = false
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -486,7 +592,11 @@ fun EvolutionSheet(
                             ) {
                                 RetroButton(
                                     text = actionText,
-                                    onClick = { onIntegrateBioBank(organ.id) },
+                                    onClick = {
+                                        onIntegrateBioBank(organ.id)
+                                        focusTarget = EvolutionFocusTarget.SelectedSlot(organ.slot)
+                                        inspectedSlot = organ.slot
+                                    },
                                     enabled = canIntegrate,
                                     color = actionColor,
                                     textColor = VoidBlack,
@@ -551,6 +661,16 @@ fun EvolutionSheet(
                     val preview = EvolutionEngine.previewIntegration(player, mutation)
                     val canAfford = EvolutionEngine.canAfford(player, mutation)
                     val isMaxed = preview is SlotIntegrationPreview.MaxRankConflict
+                    val cardHint = EvolutionEngine.evaluateCandidateSynergyHint(player, mutation)
+                    val isCardSelected = (focusTarget as? EvolutionFocusTarget.SelectedMutation)
+                        ?.let { !it.fromBioBank && it.mutation.id == mutation.id } == true
+                    val matchesBranchFilter = (focusTarget as? EvolutionFocusTarget.SelectedBranch)?.category == mutation.category
+                    val matchesSlotFocus = (focusTarget as? EvolutionFocusTarget.SelectedSlot)?.slot == mutation.slot
+                    val branchColor = when (mutation.category) {
+                        MutationCategory.CHTHONIC_FLESH -> ToxicGreen
+                        MutationCategory.IRON_CYBERNETICS -> ForgeAmber
+                        MutationCategory.OCCULT_SIGIL -> EldritchViolet
+                    }
 
                     val (btnText, btnColor) = when (preview) {
                         is SlotIntegrationPreview.NewSlot -> "ПРИЩЕПИТИ [I]" to ForgeAmber
@@ -560,14 +680,28 @@ fun EvolutionSheet(
                     }
 
                     PixelCard(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("card_mutation_${mutation.id}")
+                            .clickable {
+                                SoundSynthesizer.playUiClick()
+                                inspectedSlot = null
+                                focusTarget = if (isCardSelected) {
+                                    EvolutionFocusTarget.None
+                                } else {
+                                    EvolutionFocusTarget.SelectedMutation(mutation, fromBioBank = false)
+                                }
+                            },
                         borderColor = when {
+                            isCardSelected -> BoneIvory
+                            matchesBranchFilter || matchesSlotFocus -> SanityCyan
                             isMaxed -> EldritchViolet
                             preview is SlotIntegrationPreview.UpgradeRank -> SanityCyan
                             canAfford -> ForgeAmber
                             else -> BorderMetal
                         },
-                        backgroundColor = if (isMaxed) SurfaceVariantIron else SurfaceIron
+                        borderWidth = if (isCardSelected) 2.5.dp else 2.dp,
+                        backgroundColor = if (isCardSelected || isMaxed) SurfaceVariantIron else SurfaceIron
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -628,6 +762,12 @@ fun EvolutionSheet(
                                     }
                                     Text("Спотв: +${mutation.corruptionIncrease}%", color = EldritchViolet, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                                 }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                CandidateSynergyHintRow(
+                                    hint = cardHint,
+                                    branchColor = branchColor,
+                                    isSelected = isCardSelected
+                                )
                                 if (!isMaxed) {
                                     val stabilityDelta = EvolutionEngine.previewStabilityDelta(
                                         player = player,
@@ -643,7 +783,11 @@ fun EvolutionSheet(
 
                             RetroButton(
                                 text = btnText,
-                                onClick = { onAcquireMutation(mutation) },
+                                onClick = {
+                                    onAcquireMutation(mutation)
+                                    focusTarget = EvolutionFocusTarget.SelectedSlot(mutation.slot)
+                                    inspectedSlot = mutation.slot
+                                },
                                 enabled = canAfford && !isMaxed,
                                 color = btnColor,
                                 textColor = if (btnColor == BloodCrimson) BoneIvory else VoidBlack,
@@ -660,6 +804,91 @@ fun EvolutionSheet(
             isOverheated = isOverheated,
             coolingPulseProgress = coolingPulseProgress.value
         )
+    }
+}
+
+@Composable
+private fun CandidateSynergyHintRow(
+    hint: MutationCardSynergyHint,
+    branchColor: Color,
+    isSelected: Boolean
+) {
+    val hasBadge = isSelected ||
+        hint.sameBranchSlotCount > 0 ||
+        hint.comboMatches.isNotEmpty() ||
+        hint.conflictNote != null
+    if (!hasBadge) return
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .background(BoneIvory.copy(alpha = 0.16f), CutCornerShape(2.dp))
+                    .border(1.dp, BoneIvory, CutCornerShape(2.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "👁️ СХЕМА",
+                    color = BoneIvory,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        if (hint.sameBranchSlotCount > 0) {
+            Box(
+                modifier = Modifier
+                    .background(branchColor.copy(alpha = 0.16f), CutCornerShape(2.dp))
+                    .border(1.dp, branchColor.copy(alpha = 0.8f), CutCornerShape(2.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "🔗 +${hint.sameBranchSlotCount} гілка",
+                    color = branchColor,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        hint.comboMatches.firstOrNull()?.let { combo ->
+            Box(
+                modifier = Modifier
+                    .background(SanityCyan.copy(alpha = 0.16f), CutCornerShape(2.dp))
+                    .border(1.dp, SanityCyan, CutCornerShape(2.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "⚡ $combo",
+                    color = SanityCyan,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        hint.conflictNote?.let { conflict ->
+            val warnColor = if (hint.breaksExistingSynergy) BloodCrimson else SlagEmber
+            Box(
+                modifier = Modifier
+                    .background(warnColor.copy(alpha = 0.16f), CutCornerShape(2.dp))
+                    .border(1.dp, warnColor, CutCornerShape(2.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "⚠ $conflict",
+                    color = warnColor,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
     }
 }
 

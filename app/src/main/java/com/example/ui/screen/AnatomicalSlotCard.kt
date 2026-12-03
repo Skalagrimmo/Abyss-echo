@@ -42,6 +42,8 @@ fun AnimatedAnatomicalSlotCard(
     isInspected: Boolean,
     pulseFx: SlotIntegrationPulseFx?,
     stabilityReport: SlotStabilityReport? = null,
+    isSynergyHighlighted: Boolean = false,
+    isSynergyConflict: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -90,7 +92,9 @@ fun AnimatedAnatomicalSlotCard(
     val isBursting = surgeProgress.value > 0.005f && surgeProgress.value < 0.995f
     val borderColor = when {
         isBursting -> Color.White.copy(alpha = 0.85f)
+        isSynergyConflict -> BloodCrimson.copy(alpha = 0.65f + 0.35f * breath)
         isInspected -> BoneIvory
+        isSynergyHighlighted -> SanityCyan.copy(alpha = 0.72f + 0.28f * breath)
         isSlotCritical -> slotStabilityColor.copy(alpha = 0.55f + 0.45f * breath)
         activeMutation != null -> branchPrimary.copy(alpha = 0.55f + 0.45f * breath)
         else -> BorderMetal
@@ -103,7 +107,7 @@ fun AnimatedAnatomicalSlotCard(
             .clip(CutCornerShape(4.dp))
             .background(if (activeMutation != null) SurfaceVariantIron else AbyssalDark)
             .border(
-                width = if (isBursting || isInspected || isSlotCritical) 2.dp else 1.2.dp,
+                width = if (isBursting || isInspected || isSlotCritical || isSynergyHighlighted || isSynergyConflict) 2.dp else 1.2.dp,
                 color = borderColor,
                 shape = CutCornerShape(4.dp)
             )
@@ -116,6 +120,18 @@ fun AnimatedAnatomicalSlotCard(
             val h = size.height
             val cx = w / 2f
             val cy = h / 2f
+
+            if (isSynergyHighlighted) {
+                drawRect(
+                    color = SanityCyan.copy(alpha = 0.10f + 0.08f * breath),
+                    size = size
+                )
+            } else if (isSynergyConflict) {
+                drawRect(
+                    color = BloodCrimson.copy(alpha = 0.10f + 0.08f * breath),
+                    size = size
+                )
+            }
 
             if (activeMutation != null && activeCategory != null) {
                 // Soft background breath wash

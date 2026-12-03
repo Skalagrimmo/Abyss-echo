@@ -1257,6 +1257,89 @@ class ExampleRobolectricTest {
         val afterStabilize = vm.uiState.value.audioState.whisperIntensity
         assertTrue("Expected whispers to subside after stabilization ($afterStabilize < $peakWhisper)", afterStabilize < peakWhisper)
     }
+
+    @Test
+    fun `synergy graph detects branch links, paired trait combos, and conflict warnings across focus modes`() {
+        val vm = com.example.viewmodel.GameViewModel()
+        vm.startNewGame(Archetype.IRON_DESERTER)
+        val player = vm.uiState.value.player.apply {
+            activeMutations.clear()
+            biomass = 100
+            scrap = 100
+            sanity = 80
+            corruption = 0
+        }
+
+        val eye = MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }
+        val acidGlands = MutationCatalog.allMutations.first { it.id == "mut_acid_glands" }
+        val siphonTendrils = MutationCatalog.allMutations.first { it.id == "mut_siphon_tendrils" }
+        val bloodSigil = MutationCatalog.allMutations.first { it.id == "mut_blood_inscription" }
+        val pistonArm = MutationCatalog.allMutations.first { it.id == "mut_hydraulic_piston" }
+
+        // Equip Flesh HEAD (eye) + Flesh LEGS (acidGlands) -> active branch resonance + paired combo "Токсичний Погляд"
+        player.activeMutations.add(eye.copy(isAcquired = true))
+        player.activeMutations.add(acidGlands.copy(isAcquired = true))
+
+        val baselineGraph = com.example.engine.EvolutionEngine.analyzeSynergyLinks(player, EvolutionFocusTarget.None)
+        assertTrue(baselineGraph.links.any { it.kind == SynergyLinkKind.BRANCH_RESONANCE && it.state == SynergyLinkState.ACTIVE })
+        assertTrue(baselineGraph.links.any { it.kind == SynergyLinkKind.TRAIT_COMBO && it.label == "Токсичний Погляд" })
+
+        // Focusing a compatible Flesh card (siphonTendrils) lights up PREVIEW branch links to both HEAD & LEGS
+        val previewFlesh = com.example.engine.EvolutionEngine.analyzeSynergyLinks(
+            player,
+            EvolutionFocusTarget.SelectedMutation(siphonTendrils)
+        )
+        assertEquals(2, previewFlesh.links.count { it.kind == SynergyLinkKind.BRANCH_RESONANCE && it.state == SynergyLinkState.PREVIEW })
+        assertTrue(MutationSlot.ARMS in previewFlesh.highlightedSlots)
+        assertTrue(MutationSlot.HEAD in previewFlesh.highlightedSlots)
+        assertTrue(MutationSlot.LEGS in previewFlesh.highlightedSlots)
+
+        // Equipping siphonTendrils + previewing bloodSigil triggers cross-branch conflict AND paired combo "Кривавий Вампіризм"
+        player.activeMutations.add(siphonTendrils.copy(isAcquired = true))
+        val previewComboAndConflict = com.example.engine.EvolutionEngine.analyzeSynergyLinks(
+            player,
+            EvolutionFocusTarget.SelectedMutation(bloodSigil)
+        )
+        assertTrue("Expected Кривавий Вампіризм combo preview", "Кривавий Вампіризм" in previewComboAndConflict.previewComboTitles)
+        assertTrue(previewComboAndConflict.links.any { it.kind == SynergyLinkKind.CONFLICT_WARNING })
+        assertTrue(previewComboAndConflict.conflictAlerts.isNotEmpty())
+
+        // Previewing pistonArm in occupied ARMS slot warns about breaking Flesh synergy
+        val replaceHint = com.example.engine.EvolutionEngine.evaluateCandidateSynergyHint(player, pistonArm)
+        assertTrue(replaceHint.breaksExistingSynergy)
+        assertTrue(replaceHint.causesBranchConflict)
+        assertNotNull(replaceHint.conflictNote)
+    }
+
+    @Test
+    fun `synergy graph highlights matching slots on slot selection and branch badge click`() {
+        val vm = com.example.viewmodel.GameViewModel()
+        vm.startNewGame(Archetype.IRON_DESERTER)
+        val player = vm.uiState.value.player.apply {
+            activeMutations.clear()
+        }
+
+        val piston = MutationCatalog.allMutations.first { it.id == "mut_hydraulic_piston" }.copy(isAcquired = true)
+        val smelter = MutationCatalog.allMutations.first { it.id == "mut_smelter_core" }.copy(isAcquired = true)
+        val exo = MutationCatalog.allMutations.first { it.id == "mut_plated_exoskeleton" }.copy(isAcquired = true)
+        player.activeMutations.addAll(listOf(piston, smelter, exo))
+
+        val slotGraph = com.example.engine.EvolutionEngine.analyzeSynergyLinks(
+            player,
+            EvolutionFocusTarget.SelectedSlot(MutationSlot.ARMS)
+        )
+        assertTrue(MutationSlot.ARMS in slotGraph.highlightedSlots)
+        assertTrue(MutationSlot.CORE in slotGraph.highlightedSlots)
+        assertTrue("Шлаковий Гідроудар" in slotGraph.activeComboTitles)
+        assertTrue(slotGraph.links.any { it.isFocused && it.kind == SynergyLinkKind.TRAIT_COMBO })
+
+        val branchGraph = com.example.engine.EvolutionEngine.analyzeSynergyLinks(
+            player,
+            EvolutionFocusTarget.SelectedBranch(MutationCategory.IRON_CYBERNETICS)
+        )
+        assertEquals(setOf(MutationSlot.ARMS, MutationSlot.CORE, MutationSlot.TORSO), branchGraph.highlightedSlots)
+        assertTrue(branchGraph.links.all { it.isFocused })
+    }
 }
 
 

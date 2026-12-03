@@ -614,4 +614,391 @@ object EvolutionEngine {
             else -> InstabilityTurnEffect(report.tier, 0, 0, null)
         }
     }
+
+    val pairCombos: List<PairComboSpec> = listOf(
+        PairComboSpec(
+            id = "combo_vampiric_frenzy",
+            title = "Кривавий Вампіризм",
+            description = "Крити при низькому ОЗ витягують додаткову життєву силу.",
+            traitA = EvolutionTrait.SIPHON_CRIT,
+            traitB = EvolutionTrait.BLOOD_FRENZY
+        ),
+        PairComboSpec(
+            id = "combo_slag_hammer",
+            title = "Шлаковий Гідроудар",
+            description = "Удар поршнем розжарює шлак і паливо під ногами.",
+            traitA = EvolutionTrait.PISTON_KNOCKBACK,
+            traitB = EvolutionTrait.THERMAL_IMMUNITY
+        ),
+        PairComboSpec(
+            id = "combo_toxic_gaze",
+            title = "Токсичний Погляд",
+            description = "Око Пустоти скеровує кислотні залози на вразливі цілі.",
+            traitA = EvolutionTrait.VOID_CRIT_DARKNESS,
+            traitB = EvolutionTrait.TOXIC_STEP
+        ),
+        PairComboSpec(
+            id = "combo_void_venom",
+            title = "Труйний Приціл",
+            description = "Спалах Погляду Пустоти миттєво отруює жертву.",
+            traitA = EvolutionTrait.VOID_CRIT_DARKNESS,
+            traitB = EvolutionTrait.TOXIC_CRIT
+        ),
+        PairComboSpec(
+            id = "combo_eternal_engine",
+            title = "Вічна Моторика",
+            description = "Титанова броня врівноважує такт хроно-суглобів.",
+            traitA = EvolutionTrait.CLOCKWORK_AP,
+            traitB = EvolutionTrait.IRON_MITIGATION
+        ),
+        PairComboSpec(
+            id = "combo_soul_gaze",
+            title = "Резонанс Безодні",
+            description = "Знищені душі в темряві повертають Глузд і чіткість зору.",
+            traitA = EvolutionTrait.SOUL_SIPHON,
+            traitB = EvolutionTrait.VOID_CRIT_DARKNESS
+        ),
+        PairComboSpec(
+            id = "combo_chitin_siphon",
+            title = "Хижий Хітин",
+            description = "Контрудари хітинових шипів живлять щупальця кров'ю.",
+            traitA = EvolutionTrait.CHITIN_THORNS,
+            traitB = EvolutionTrait.SIPHON_CRIT
+        ),
+        PairComboSpec(
+            id = "combo_titan_carapace",
+            title = "Живий Панцир",
+            description = "Серце Колоса відрощує зламані хітинові шипи щоходу.",
+            traitA = EvolutionTrait.TITAN_CORE,
+            traitB = EvolutionTrait.CHITIN_THORNS
+        ),
+        PairComboSpec(
+            id = "combo_adrenaline_drive",
+            title = "Адреналіновий Привід",
+            description = "Кривавий мантр розганяє шестерні хроно-суглобів.",
+            traitA = EvolutionTrait.CLOCKWORK_AP,
+            traitB = EvolutionTrait.BLOOD_FRENZY
+        ),
+        PairComboSpec(
+            id = "combo_titan_steam",
+            title = "Кипляче Ядро",
+            description = "Термічний реактор живить регенерацію Серця Колоса.",
+            traitA = EvolutionTrait.TITAN_CORE,
+            traitB = EvolutionTrait.THERMAL_IMMUNITY
+        )
+    )
+
+    fun findPairCombo(traitA: EvolutionTrait, traitB: EvolutionTrait): PairComboSpec? =
+        pairCombos.firstOrNull { it.matches(traitA, traitB) }
+
+    fun evaluateCandidateSynergyHint(player: Player, candidate: Mutation): MutationCardSynergyHint {
+        val otherSlots = player.activeMutations.filter { it.slot != candidate.slot }
+        val sameBranchCount = otherSlots.count { it.category == candidate.category }
+        val comboMatches = otherSlots.mapNotNull { other ->
+            findPairCombo(candidate.trait, other.trait)?.title
+        }.distinct()
+
+        val existingInSlot = player.activeMutations.find { it.slot == candidate.slot }
+        val isUpgradeSameOrgan = existingInSlot != null &&
+            existingInSlot.category == candidate.category &&
+            (existingInSlot.id == candidate.id || existingInSlot.trait == candidate.trait)
+
+        val breaksExisting = existingInSlot != null && !isUpgradeSameOrgan && (
+            otherSlots.any { it.category == existingInSlot.category } ||
+                otherSlots.any { findPairCombo(existingInSlot.trait, it.trait) != null }
+            )
+
+        val resultingBranches = (otherSlots.map { it.category } + candidate.category).distinct().size
+        val causesConflict = resultingBranches >= 2 && otherSlots.any { it.category != candidate.category }
+
+        val conflictNote = when {
+            breaksExisting && causesConflict -> "Заміна розірве зв'язок і створить тертя гілок"
+            breaksExisting -> "Заміна розірве зв'язок слота [${existingInSlot?.name}]"
+            causesConflict && resultingBranches >= 3 -> "Конфлікт 3 гілок (-16% стабільності)"
+            causesConflict -> "Міжгілкове тертя (-7% стабільності)"
+            else -> null
+        }
+
+        return MutationCardSynergyHint(
+            sameBranchSlotCount = sameBranchCount,
+            comboMatches = comboMatches,
+            causesBranchConflict = causesConflict,
+            breaksExistingSynergy = breaksExisting,
+            conflictNote = conflictNote
+        )
+    }
+
+    fun analyzeSynergyLinks(
+        player: Player,
+        focus: EvolutionFocusTarget
+    ): SynergyGraphReport {
+        val equipped = player.activeMutations
+        val links = mutableListOf<SynergyLinkSpec>()
+        val highlightedSlots = linkedSetOf<MutationSlot>()
+        val conflictingSlots = linkedSetOf<MutationSlot>()
+        val activeComboTitles = linkedSetOf<String>()
+        val previewComboTitles = linkedSetOf<String>()
+        val conflictAlerts = linkedSetOf<String>()
+
+        fun addUniqueLink(spec: SynergyLinkSpec) {
+            if (links.none {
+                    it.kind == spec.kind &&
+                        it.state == spec.state &&
+                        ((it.fromSlot == spec.fromSlot && it.toSlot == spec.toSlot) ||
+                            (it.fromSlot == spec.toSlot && it.toSlot == spec.fromSlot))
+                }
+            ) {
+                links.add(spec)
+            }
+        }
+
+        // 1. Baseline links among currently equipped organs
+        for (i in equipped.indices) {
+            for (j in i + 1 until equipped.size) {
+                val m1 = equipped[i]
+                val m2 = equipped[j]
+                val touchesFocusSlot = focus is EvolutionFocusTarget.SelectedSlot &&
+                    (focus.slot == m1.slot || focus.slot == m2.slot)
+                val matchesBranchFocus = focus is EvolutionFocusTarget.SelectedBranch &&
+                    m1.category == focus.category && m2.category == focus.category
+
+                if (m1.category == m2.category) {
+                    val isHighlighted = touchesFocusSlot || matchesBranchFocus
+                    addUniqueLink(
+                        SynergyLinkSpec(
+                            id = "branch_${m1.slot.name}_${m2.slot.name}",
+                            fromSlot = m1.slot,
+                            toSlot = m2.slot,
+                            kind = SynergyLinkKind.BRANCH_RESONANCE,
+                            state = SynergyLinkState.ACTIVE,
+                            category = m1.category,
+                            label = m1.category.title.substringBefore(" "),
+                            isFocused = isHighlighted
+                        )
+                    )
+                    if (isHighlighted) {
+                        highlightedSlots.add(m1.slot)
+                        highlightedSlots.add(m2.slot)
+                    }
+                }
+
+                val combo = findPairCombo(m1.trait, m2.trait)
+                if (combo != null) {
+                    activeComboTitles.add(combo.title)
+                    val isHighlighted = touchesFocusSlot || (focus is EvolutionFocusTarget.SelectedBranch &&
+                        (m1.category == focus.category || m2.category == focus.category))
+                    addUniqueLink(
+                        SynergyLinkSpec(
+                            id = "combo_${combo.id}_${m1.slot.name}_${m2.slot.name}",
+                            fromSlot = m1.slot,
+                            toSlot = m2.slot,
+                            kind = SynergyLinkKind.TRAIT_COMBO,
+                            state = SynergyLinkState.ACTIVE,
+                            category = m1.category,
+                            label = combo.title,
+                            isFocused = isHighlighted
+                        )
+                    )
+                    if (isHighlighted) {
+                        highlightedSlots.add(m1.slot)
+                        highlightedSlots.add(m2.slot)
+                    }
+                }
+            }
+        }
+
+        val activeBranches = equipped.map { it.category }.distinct()
+        val overallStability = evaluateStabilityScoreOnly(player)
+
+        // Baseline cross-branch friction warning if 3 branches active or organism strained/unstable
+        if (focus is EvolutionFocusTarget.None && (activeBranches.size >= 3 || (activeBranches.size >= 2 && overallStability < 45))) {
+            for (i in equipped.indices) {
+                val m1 = equipped[i]
+                val opposing = equipped.drop(i + 1).firstOrNull { it.category != m1.category }
+                if (opposing != null) {
+                    addUniqueLink(
+                        SynergyLinkSpec(
+                            id = "conflict_base_${m1.slot.name}_${opposing.slot.name}",
+                            fromSlot = m1.slot,
+                            toSlot = opposing.slot,
+                            kind = SynergyLinkKind.CONFLICT_WARNING,
+                            state = SynergyLinkState.WARNING,
+                            label = "Тертя гілок",
+                            isFocused = false
+                        )
+                    )
+                    conflictingSlots.add(m1.slot)
+                    conflictingSlots.add(opposing.slot)
+                    break
+                }
+            }
+        }
+
+        // 2. Focus-specific projections & conflict indicators
+        val focusSummary: String? = when (focus) {
+            is EvolutionFocusTarget.None -> {
+                if (activeComboTitles.isNotEmpty()) {
+                    "Активні комбо: ${activeComboTitles.joinToString(", ")}"
+                } else {
+                    null
+                }
+            }
+            is EvolutionFocusTarget.SelectedSlot -> {
+                highlightedSlots.add(focus.slot)
+                val inspected = equipped.find { it.slot == focus.slot }
+                if (inspected == null) {
+                    "Слот [${focus.slot.title.substringBefore(" /")}] порожній — оберіть мутацію для прев'ю ліній"
+                } else {
+                    val sameBranchPeers = equipped.filter { it.slot != inspected.slot && it.category == inspected.category }
+                    val opposingPeers = equipped.filter { it.slot != inspected.slot && it.category != inspected.category }
+                    val slotCombos = equipped.filter { it.slot != inspected.slot }.mapNotNull { other ->
+                        findPairCombo(inspected.trait, other.trait)?.title
+                    }
+                    opposingPeers.firstOrNull()?.let { opp ->
+                        addUniqueLink(
+                            SynergyLinkSpec(
+                                id = "conflict_slot_${inspected.slot.name}_${opp.slot.name}",
+                                fromSlot = inspected.slot,
+                                toSlot = opp.slot,
+                                kind = SynergyLinkKind.CONFLICT_WARNING,
+                                state = SynergyLinkState.WARNING,
+                                label = "Конфлікт гілок",
+                                isFocused = true
+                            )
+                        )
+                        conflictingSlots.add(opp.slot)
+                        conflictAlerts.add("Тертя між [${inspected.category.title.substringBefore(" ")}] та [${opp.category.title.substringBefore(" ")}]")
+                    }
+                    buildString {
+                        append("[${inspected.name}]")
+                        if (sameBranchPeers.isNotEmpty()) append(" • Гілка: +${sameBranchPeers.size}")
+                        if (slotCombos.isNotEmpty()) append(" • Комбо: ${slotCombos.joinToString(", ")}")
+                        if (sameBranchPeers.isEmpty() && slotCombos.isEmpty()) append(" • Одиночний вузол")
+                    }
+                }
+            }
+            is EvolutionFocusTarget.SelectedBranch -> {
+                val matching = equipped.filter { it.category == focus.category }
+                matching.forEach { highlightedSlots.add(it.slot) }
+                val syn = computeBranchSynergies(player).firstOrNull { it.category == focus.category }
+                val count = matching.size
+                if (count == 0) {
+                    "${syn?.title ?: focus.category.title}: 0/3 — оберіть мутації цієї гілки в списку"
+                } else {
+                    "${syn?.title ?: focus.category.title}: $count/3 слоти(ів) об'єднано в ланцюг"
+                }
+            }
+            is EvolutionFocusTarget.SelectedMutation -> {
+                val cand = focus.mutation
+                highlightedSlots.add(cand.slot)
+                val otherSlots = equipped.filter { it.slot != cand.slot }
+                val existingInSlot = equipped.find { it.slot == cand.slot }
+                val isSameUpgrade = existingInSlot != null &&
+                    existingInSlot.category == cand.category &&
+                    (existingInSlot.id == cand.id || existingInSlot.trait == cand.trait)
+
+                var branchPeers = 0
+                otherSlots.forEach { other ->
+                    if (other.category == cand.category) {
+                        branchPeers++
+                        highlightedSlots.add(other.slot)
+                        addUniqueLink(
+                            SynergyLinkSpec(
+                                id = "preview_branch_${cand.slot.name}_${other.slot.name}",
+                                fromSlot = cand.slot,
+                                toSlot = other.slot,
+                                kind = SynergyLinkKind.BRANCH_RESONANCE,
+                                state = SynergyLinkState.PREVIEW,
+                                category = cand.category,
+                                label = "+${cand.category.title.substringBefore(" ")}",
+                                isFocused = true
+                            )
+                        )
+                    }
+                    val combo = findPairCombo(cand.trait, other.trait)
+                    if (combo != null) {
+                        highlightedSlots.add(other.slot)
+                        previewComboTitles.add(combo.title)
+                        addUniqueLink(
+                            SynergyLinkSpec(
+                                id = "preview_combo_${combo.id}_${cand.slot.name}_${other.slot.name}",
+                                fromSlot = cand.slot,
+                                toSlot = other.slot,
+                                kind = SynergyLinkKind.TRAIT_COMBO,
+                                state = SynergyLinkState.PREVIEW,
+                                category = cand.category,
+                                label = combo.title,
+                                isFocused = true
+                            )
+                        )
+                    }
+                }
+
+                // Replacement warning if replacing an existing organ breaks an active synergy or combo
+                if (existingInSlot != null && !isSameUpgrade) {
+                    otherSlots.filter {
+                        it.category == existingInSlot.category || findPairCombo(existingInSlot.trait, it.trait) != null
+                    }.forEach { impacted ->
+                        conflictingSlots.add(impacted.slot)
+                        conflictingSlots.add(cand.slot)
+                        addUniqueLink(
+                            SynergyLinkSpec(
+                                id = "conflict_replace_${cand.slot.name}_${impacted.slot.name}",
+                                fromSlot = cand.slot,
+                                toSlot = impacted.slot,
+                                kind = SynergyLinkKind.CONFLICT_WARNING,
+                                state = SynergyLinkState.WARNING,
+                                label = "Розрив зв'язку",
+                                isFocused = true
+                            )
+                        )
+                    }
+                    if (conflictingSlots.isNotEmpty()) {
+                        conflictAlerts.add("Заміна [${existingInSlot.name}] розірве чинну синергію!")
+                    }
+                }
+
+                // Cross-branch friction warning against incompatible branch organs
+                val opposing = otherSlots.filter { it.category != cand.category }
+                if (opposing.isNotEmpty()) {
+                    val distinctBranches = (otherSlots.map { it.category } + cand.category).distinct().size
+                    val targetOpposing = opposing.first()
+                    conflictingSlots.add(targetOpposing.slot)
+                    addUniqueLink(
+                        SynergyLinkSpec(
+                            id = "conflict_branch_${cand.slot.name}_${targetOpposing.slot.name}",
+                            fromSlot = cand.slot,
+                            toSlot = targetOpposing.slot,
+                            kind = SynergyLinkKind.CONFLICT_WARNING,
+                            state = SynergyLinkState.WARNING,
+                            label = if (distinctBranches >= 3) "Конфлікт 3 гілок" else "Тертя гілок",
+                            isFocused = true
+                        )
+                    )
+                    conflictAlerts.add(
+                        if (distinctBranches >= 3) "3 різні гілки (-16% стабільності)" else "Тертя з гілкою [${targetOpposing.category.title.substringBefore(" ")}]"
+                    )
+                }
+
+                buildString {
+                    append("Фокус [${cand.name}] → ${cand.slot.title.substringBefore(" /")}")
+                    if (branchPeers > 0) append(" • +$branchPeers гілка")
+                    if (previewComboTitles.isNotEmpty()) append(" • Комбо: ${previewComboTitles.joinToString(", ")}")
+                    if (branchPeers == 0 && previewComboTitles.isEmpty() && conflictAlerts.isEmpty()) {
+                        append(" • Перший вузол гілки")
+                    }
+                }
+            }
+        }
+
+        return SynergyGraphReport(
+            links = links,
+            highlightedSlots = highlightedSlots,
+            conflictingSlots = conflictingSlots,
+            activeComboTitles = activeComboTitles.toList(),
+            previewComboTitles = previewComboTitles.toList(),
+            conflictAlerts = conflictAlerts.toList(),
+            focusSummary = focusSummary
+        )
+    }
 }

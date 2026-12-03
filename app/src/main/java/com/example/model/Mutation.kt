@@ -96,6 +96,65 @@ data class StabilityIntegrationDelta(
     val afterTier: StabilityTier
 )
 
+enum class SynergyLinkKind {
+    BRANCH_RESONANCE,
+    TRAIT_COMBO,
+    CONFLICT_WARNING
+}
+
+enum class SynergyLinkState {
+    ACTIVE,
+    PREVIEW,
+    WARNING
+}
+
+data class PairComboSpec(
+    val id: String,
+    val title: String,
+    val description: String,
+    val traitA: EvolutionTrait,
+    val traitB: EvolutionTrait
+) {
+    fun matches(t1: EvolutionTrait, t2: EvolutionTrait): Boolean =
+        t1 != t2 && ((t1 == traitA && t2 == traitB) || (t1 == traitB && t2 == traitA))
+}
+
+data class SynergyLinkSpec(
+    val id: String,
+    val fromSlot: MutationSlot,
+    val toSlot: MutationSlot,
+    val kind: SynergyLinkKind,
+    val state: SynergyLinkState,
+    val category: MutationCategory? = null,
+    val label: String,
+    val isFocused: Boolean = false
+)
+
+sealed interface EvolutionFocusTarget {
+    data object None : EvolutionFocusTarget
+    data class SelectedSlot(val slot: MutationSlot) : EvolutionFocusTarget
+    data class SelectedMutation(val mutation: Mutation, val fromBioBank: Boolean = false) : EvolutionFocusTarget
+    data class SelectedBranch(val category: MutationCategory) : EvolutionFocusTarget
+}
+
+data class MutationCardSynergyHint(
+    val sameBranchSlotCount: Int,
+    val comboMatches: List<String>,
+    val causesBranchConflict: Boolean,
+    val breaksExistingSynergy: Boolean,
+    val conflictNote: String? = null
+)
+
+data class SynergyGraphReport(
+    val links: List<SynergyLinkSpec>,
+    val highlightedSlots: Set<MutationSlot>,
+    val conflictingSlots: Set<MutationSlot>,
+    val activeComboTitles: List<String>,
+    val previewComboTitles: List<String>,
+    val conflictAlerts: List<String>,
+    val focusSummary: String?
+)
+
 data class Mutation(
     val id: String,
     val name: String,
