@@ -15,11 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.SoundSynthesizer
 import com.example.model.*
 import com.example.ui.components.ComboDisplay
 import com.example.ui.components.PixelCard
@@ -44,6 +49,7 @@ fun CombatControls(
     modifier: Modifier = Modifier
 ) {
     val targetEnemy = enemies.find { it.id == targetEnemyId } ?: enemies.firstOrNull()
+    val haptics = LocalHapticFeedback.current
 
     Column(
         modifier = modifier
@@ -241,7 +247,18 @@ fun CombatControls(
                             if (isSelected) ForgeAmber else if (canAfford) BorderMetal else Color.DarkGray,
                             CutCornerShape(4.dp)
                         )
+                        .pointerInput(skill.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Enter) {
+                                        SoundSynthesizer.playUiClick()
+                                    }
+                                }
+                            }
+                        }
                         .clickable(enabled = canAfford) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectSkill(skill)
                             if (targetEnemy != null) {
                                 onAttackTarget(targetEnemy, skill)

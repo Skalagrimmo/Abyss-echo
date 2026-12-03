@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.engine.CombatEngine
 import com.example.engine.DungeonGenerator
+import com.example.engine.SoundSynthesizer
 import com.example.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -927,6 +928,182 @@ class ExampleRobolectricTest {
         assertNotNull(heavyForecast)
         assertEquals(SkillCatalog.strikeHeavy.id, heavyForecast!!.skillId)
         assertTrue(heavyForecast.maxDamage > lightForecast.maxDamage)
+    }
+
+    @Test
+    fun `sound synthesizer mechanical UI click respects low frequency profile, cooldown, and mute`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        val prevVol = SoundSynthesizer.sfxVolume
+        try {
+            SoundSynthesizer.isMuted = false
+            SoundSynthesizer.sfxVolume = 0.85f
+            SoundSynthesizer.resetUiClickStatsForTest()
+
+            val buffer = SoundSynthesizer.generateUiClickBuffer()
+            assertTrue("UI click should be crisp ~24ms (~500+ samples at 22050Hz)", buffer.size in 450..650)
+            var zeroCrossings = 0
+            for (i in 1 until buffer.size) {
+                if ((buffer[i - 1] < 0 && buffer[i] >= 0) || (buffer[i - 1] >= 0 && buffer[i] < 0)) {
+                    zeroCrossings++
+                }
+            }
+            // 70-130 Hz over 24 ms has roughly 2..6 cycles -> ~4..12 zero crossings
+            assertTrue("Expected low-frequency mechanical sub-click cycles, got $zeroCrossings crossings", zeroCrossings in 3..14)
+            // Tail must decay cleanly
+            assertTrue(kotlin.math.abs(buffer.last().toInt()) < 300)
+
+            assertTrue(SoundSynthesizer.playUiClick(nowMs = 1000L))
+            assertFalse("Anti-spam cooldown should suppress rapid repeat at +20ms", SoundSynthesizer.playUiClick(nowMs = 1020L))
+            assertEquals(1, SoundSynthesizer.uiClickTriggerCount)
+
+            assertTrue("Cooldown should allow next click at +60ms", SoundSynthesizer.playUiClick(nowMs = 1060L))
+            assertEquals(2, SoundSynthesizer.uiClickTriggerCount)
+
+            SoundSynthesizer.isMuted = true
+            assertFalse("Muted synthesizer must suppress UI click", SoundSynthesizer.playUiClick(nowMs = 2000L))
+            SoundSynthesizer.isMuted = false
+            SoundSynthesizer.sfxVolume = 0.0f
+            assertFalse("Zero SFX volume must suppress UI click", SoundSynthesizer.playUiClick(nowMs = 3000L))
+            assertEquals(2, SoundSynthesizer.uiClickTriggerCount)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+            SoundSynthesizer.sfxVolume = prevVol
+            SoundSynthesizer.resetUiClickStatsForTest()
+        }
+    }
+
+    @Test
+    fun `view model emits UI click on skill switch, target change, and route preview`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        val prevVol = SoundSynthesizer.sfxVolume
+        try {
+            SoundSynthesizer.isMuted = false
+            SoundSynthesizer.sfxVolume = 0.85f
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            SoundSynthesizer.resetUiClickStatsForTest()
+
+            // 1. Switching skill triggers UI click
+            vm.selectSkill(SkillCatalog.strikeHeavy)
+            assertEquals(1, SoundSynthesizer.uiClickTriggerCount)
+
+            // Selecting same skill does not replay click
+            Thread.sleep(65)
+            vm.selectSkill(SkillCatalog.strikeHeavy)
+            assertEquals(1, SoundSynthesizer.uiClickTriggerCount)
+
+            // 2. Selecting a new enemy target plays UI click
+            val currentFloor = vm.currentDungeon!!
+            val enemyA = Enemy("e_a", EnemyArchetype.CRAWLING_SPIDER, GridPos(0, 0), currentHp = 18)
+            val enemyB = Enemy("e_b", EnemyArchetype.SLAG_HOUND, GridPos(1, 0), currentHp = 20)
+            currentFloor.enemies.clear()
+            currentFloor.enemies.addAll(listOf(enemyA, enemyB))
+
+            Thread.sleep(65)
+            vm.selectEnemyTarget("e_b")
+            assertEquals(2, SoundSynthesizer.uiClickTriggerCount)
+
+            // 3. First tap on reachable grid cell previews route and emits UI click
+            val moveDest = vm.uiState.value.tacticalGrid.moveCosts.keys.firstOrNull()
+            assertNotNull(moveDest)
+            Thread.sleep(65)
+            vm.handleTileClick(moveDest!!)
+            assertEquals(moveDest, vm.uiState.value.routePreview.targetPos)
+            assertEquals(3, SoundSynthesizer.uiClickTriggerCount)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+            SoundSynthesizer.sfxVolume = prevVol
+            SoundSynthesizer.resetUiClickStatsForTest()
+        }
+    }
+
+    @Test
+    fun `evolution engine evaluates organism and slot stability with synergy and delta preview`() {
+        val cleanPlayer = Player(
+            pos = GridPos(5, 5),
+            currentHp = 90,
+            maxHp = 90,
+            armor = 2,
+            sanity = 75,
+            corruption = 0,
+            biomass = 60,
+            scrap = 60
+        )
+        val cleanReport = com.example.engine.EvolutionEngine.evaluateStability(cleanPlayer)
+        assertEquals(100, cleanReport.overallPercent)
+        assertEquals(StabilityTier.OPTIMAL, cleanReport.tier)
+        assertFalse(cleanReport.stabilizationPlan.canStabilize)
+
+        // Preview adding a heavy occult mutation without mutating the player
+        val bloodSigil = MutationCatalog.allMutations.first { it.id == "mut_blood_inscription" }
+        val delta = com.example.engine.EvolutionEngine.previewStabilityDelta(cleanPlayer, bloodSigil, deductCosts = true)
+        assertEquals(100, delta.beforePercent)
+        assertTrue("Expected integration to reduce stability, delta=${delta.deltaPercent}", delta.deltaPercent < 0)
+        assertEquals(0, cleanPlayer.activeMutations.size) // non-mutating preview
+
+        // Conflicting branches + high corruption + low sanity drive organism and slots into UNSTABLE / COLLAPSE
+        val overloadedPlayer = cleanPlayer.copy(
+            sanity = 18,
+            corruption = 68,
+            activeMutations = mutableListOf(
+                MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }.copy(tier = 3, isAcquired = true),
+                MutationCatalog.allMutations.first { it.id == "mut_hydraulic_piston" }.copy(tier = 2, isAcquired = true),
+                bloodSigil.copy(tier = 2, isAcquired = true)
+            )
+        )
+        val overloadedReport = com.example.engine.EvolutionEngine.evaluateStability(overloadedPlayer)
+        assertTrue(
+            "Expected UNSTABLE or COLLAPSE, got ${overloadedReport.tier} (${overloadedReport.overallPercent}%)",
+            overloadedReport.tier == StabilityTier.UNSTABLE || overloadedReport.tier == StabilityTier.COLLAPSE
+        )
+        assertTrue(overloadedReport.stabilizationPlan.canStabilize)
+        assertEquals(3, overloadedReport.activeBranchCount)
+
+        val headSlotReport = overloadedReport.slotReports[MutationSlot.HEAD]!!
+        assertTrue(headSlotReport.stabilityPercent < 45)
+    }
+
+    @Test
+    fun `stabilizeMutations restores stability and low stability applies passive turn risk`() {
+        val vm = com.example.viewmodel.GameViewModel()
+        vm.startNewGame(Archetype.IRON_DESERTER)
+
+        val player = vm.uiState.value.player
+        player.biomass = 50
+        player.scrap = 50
+        player.corruption = 65
+        player.sanity = 20
+        player.activeMutations.clear()
+        player.activeMutations.add(
+            MutationCatalog.allMutations.first { it.id == "mut_blood_inscription" }.copy(tier = 2, isAcquired = true)
+        )
+        player.activeMutations.add(
+            MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }.copy(tier = 2, isAcquired = true)
+        )
+
+        val beforeReport = com.example.engine.EvolutionEngine.evaluateStability(player)
+        assertTrue(beforeReport.tier == StabilityTier.UNSTABLE || beforeReport.tier == StabilityTier.COLLAPSE)
+
+        // Passive turn-end risk reduces sanity (and HP if COLLAPSE)
+        val sanityBeforeRisk = player.sanity
+        val riskEffect = com.example.engine.EvolutionEngine.applyInstabilityTurnEffects(player)
+        assertTrue(riskEffect.sanityLost > 0)
+        assertTrue(player.sanity < sanityBeforeRisk)
+
+        // Stabilizing via ViewModel spends resources, lowers corruption, raises sanity and stability
+        val bioBefore = player.biomass
+        val scrapBefore = player.scrap
+        val corruptionBefore = player.corruption
+        val stabilityBeforeAction = com.example.engine.EvolutionEngine.evaluateStability(player).overallPercent
+
+        vm.stabilizeMutations()
+        val afterPlayer = vm.uiState.value.player
+        val afterReport = com.example.engine.EvolutionEngine.evaluateStability(afterPlayer)
+
+        assertTrue(afterPlayer.biomass < bioBefore)
+        assertTrue(afterPlayer.scrap < scrapBefore)
+        assertTrue(afterPlayer.corruption < corruptionBefore)
+        assertTrue(afterReport.overallPercent > stabilityBeforeAction)
     }
 }
 

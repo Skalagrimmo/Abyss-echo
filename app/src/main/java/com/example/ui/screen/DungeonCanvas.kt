@@ -26,14 +26,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.SoundSynthesizer
 import com.example.model.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
@@ -77,9 +81,15 @@ fun DungeonCanvas(
         }
     }
 
-    // Keep updated callbacks for stable pointerInput
+    // Keep updated callbacks & state snapshots for stable pointerInput
     val currentOnTileTap by rememberUpdatedState(onTileTap)
     val currentPlayerPos by rememberUpdatedState(player.pos)
+    val currentTiles by rememberUpdatedState(tiles)
+    val currentEnemies by rememberUpdatedState(enemies)
+    val currentProps by rememberUpdatedState(props)
+    val currentMoveCosts by rememberUpdatedState(tacticalGrid.moveCosts)
+    val haptics = LocalHapticFeedback.current
+    var hoveredCell by remember { mutableStateOf<GridPos?>(null) }
 
     // Animation frame ticker when FX or interactive tactical route/AoE previews are active
     var animFrame by remember { mutableLongStateOf(0L) }
@@ -93,6 +103,7 @@ fun DungeonCanvas(
     } else {
         validTargetCells
     }
+    val currentAttackTargets by rememberUpdatedState(attackTargetsSet)
     val hasTargetableEnemyInRange = enemies.any { enemy ->
         !enemy.isDead &&
             attackTargetsSet.contains(enemy.pos) &&
@@ -125,6 +136,49 @@ fun DungeonCanvas(
                 .fillMaxSize()
                 .testTag("dungeon_canvas")
                 .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            when (event.type) {
+                                PointerEventType.Exit -> {
+                                    hoveredCell = null
+                                }
+                                PointerEventType.Move, PointerEventType.Enter -> {
+                                    val pointerPos = event.changes.firstOrNull()?.position
+                                    if (pointerPos != null) {
+                                        val viewW = size.width.toFloat()
+                                        val viewH = size.height.toFloat()
+                                        val tileSize = min(viewW / 11f, viewH / 11f)
+                                        if (tileSize > 0f) {
+                                            val camOffsetX = (viewW / 2f) - (currentPlayerPos.x * tileSize + tileSize / 2f)
+                                            val camOffsetY = (viewH / 2f) - (currentPlayerPos.y * tileSize + tileSize / 2f)
+                                            val cellX = floor((pointerPos.x - camOffsetX) / tileSize).toInt()
+                                            val cellY = floor((pointerPos.y - camOffsetY) / tileSize).toInt()
+                                            if (cellX in 0 until gridW && cellY in 0 until gridH) {
+                                                val nextHover = GridPos(cellX, cellY)
+                                                if (nextHover != hoveredCell) {
+                                                    hoveredCell = nextHover
+                                                    val tile = currentTiles[cellX][cellY]
+                                                    val isInteractiveHover = tile.isVisible ||
+                                                        currentAttackTargets.contains(nextHover) ||
+                                                        currentMoveCosts.containsKey(nextHover) ||
+                                                        currentEnemies.any { !it.isDead && it.pos == nextHover && tile.isDiscovered }
+                                                    if (isInteractiveHover) {
+                                                        SoundSynthesizer.playUiClick()
+                                                    }
+                                                }
+                                            } else {
+                                                hoveredCell = null
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {}
+                            }
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
                     detectTapGestures { tapOffset ->
                         val viewW = size.width
                         val viewH = size.height
@@ -137,7 +191,15 @@ fun DungeonCanvas(
                         val cellY = ((tapOffset.y - camOffsetY) / tileSize).toInt()
 
                         if (cellX in 0 until gridW && cellY in 0 until gridH) {
-                            currentOnTileTap(GridPos(cellX, cellY))
+                            val tappedPos = GridPos(cellX, cellY)
+                            val isSelectionTap = currentAttackTargets.contains(tappedPos) ||
+                                currentMoveCosts.containsKey(tappedPos) ||
+                                currentEnemies.any { !it.isDead && it.pos == tappedPos } ||
+                                currentProps.any { !it.isDead && it.pos == tappedPos }
+                            if (isSelectionTap) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            currentOnTileTap(tappedPos)
                         }
                     }
                 }
@@ -457,6 +519,39 @@ fun DungeonCanvas(
                     badgeCenterX,
                     badgeBaselineY,
                     textPaint
+                )
+            }
+
+            // 1.5f Pointer Hover Cell Reticle
+            val activeHover = hoveredCell
+            if (activeHover != null &&
+                activeHover.x in minCol..maxCol &&
+                activeHover.y in minRow..maxRow &&
+                tiles[activeHover.x][activeHover.y].isVisible
+            ) {
+                val hDrawX = camOffsetX + activeHover.x * tileSize
+                val hDrawY = camOffsetY + activeHover.y * tileSize
+                val hoverHasEnemy = enemies.any { !it.isDead && it.pos == activeHover }
+                val hoverHasProp = props.any { !it.isDead && it.pos == activeHover }
+                val hoverColor = when {
+                    hoverHasEnemy -> BloodCrimson
+                    selectedSkill?.isAreaEffect == true && attackTargets.contains(activeHover) -> EldritchViolet
+                    attackTargets.contains(activeHover) || hoverHasProp -> ForgeAmber
+                    tacticalGrid.moveCosts.containsKey(activeHover) -> SanityCyan
+                    else -> AshGrey.copy(alpha = 0.75f)
+                }
+                drawRect(
+                    color = hoverColor.copy(alpha = 0.12f),
+                    topLeft = Offset(hDrawX, hDrawY),
+                    size = Size(tileSize, tileSize)
+                )
+                drawTacticalCellCorners(
+                    x = hDrawX,
+                    y = hDrawY,
+                    tileSize = tileSize,
+                    cornerColor = hoverColor.copy(alpha = 0.92f),
+                    lenRatio = 0.28f,
+                    strokeWidth = 2.4f
                 )
             }
 
@@ -1453,10 +1548,12 @@ private fun DrawScope.drawTacticalCellCorners(
     x: Float,
     y: Float,
     tileSize: Float,
-    cornerColor: Color
+    cornerColor: Color,
+    lenRatio: Float = 0.22f,
+    strokeWidth: Float = 1.5f
 ) {
-    val len = tileSize * 0.22f
-    val stroke = 1.5f
+    val len = tileSize * lenRatio
+    val stroke = strokeWidth
 
     // Top-Left corner
     drawLine(cornerColor, Offset(x, y), Offset(x + len, y), stroke)

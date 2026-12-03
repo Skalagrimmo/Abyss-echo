@@ -12,10 +12,19 @@ import kotlin.math.sin
 
 object SoundSynthesizer {
     private const val SAMPLE_RATE = 22050
+    internal const val UI_CLICK_COOLDOWN_MS = 55L
     @Volatile
     var isMuted: Boolean = false
     @Volatile
     var sfxVolume: Float = 0.85f
+
+    private val uiClickLock = Any()
+    @Volatile
+    private var lastUiClickTimestampMs: Long = Long.MIN_VALUE
+    @Volatile
+    private var _uiClickTriggerCount: Int = 0
+    val uiClickTriggerCount: Int
+        get() = _uiClickTriggerCount
 
     private val audioScope = CoroutineScope(Dispatchers.IO)
     private val soundQueue = Channel<ShortArray>(capacity = 4)
@@ -26,6 +35,7 @@ object SoundSynthesizer {
     private val droneBuffer: ShortArray by lazy { generateDroneBuffer() }
     private val chimeBuffer: ShortArray by lazy { generateChimeBuffer() }
     private val stepBuffer: ShortArray by lazy { generateStepBuffer() }
+    private val uiClickBuffer: ShortArray by lazy { generateUiClickBuffer() }
 
     init {
         // Single background worker loop that handles audio playback without thread creation
@@ -102,6 +112,32 @@ object SoundSynthesizer {
         if (!isMuted) soundQueue.trySend(stepBuffer)
     }
 
+    /**
+     * Plays a crisp low-frequency (70-130 Hz) dry mechanical sub-click with an anti-spam
+     * cooldown gate so rapid cursor sweeps across tactical grid cells remain clean.
+     */
+    fun playUiClick(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isMuted || sfxVolume <= 0.01f) return false
+        synchronized(uiClickLock) {
+            if (lastUiClickTimestampMs != Long.MIN_VALUE &&
+                (nowMs - lastUiClickTimestampMs) < UI_CLICK_COOLDOWN_MS
+            ) {
+                return false
+            }
+            lastUiClickTimestampMs = nowMs
+            _uiClickTriggerCount++
+        }
+        soundQueue.trySend(uiClickBuffer)
+        return true
+    }
+
+    internal fun resetUiClickStatsForTest() {
+        synchronized(uiClickLock) {
+            lastUiClickTimestampMs = Long.MIN_VALUE
+            _uiClickTriggerCount = 0
+        }
+    }
+
     private fun generateStrikeBuffer(): ShortArray {
         val durationMs = 90
         val numSamples = (SAMPLE_RATE * (durationMs / 1000.0)).toInt()
@@ -173,6 +209,32 @@ object SoundSynthesizer {
             val noise = (Math.random() * 2.0 - 1.0)
             val envelope = 1.0 - progress
             val sample = (noise * envelope * 8000).toInt()
+            buffer[i] = sample.toShort()
+        }
+        return buffer
+    }
+
+    internal fun generateUiClickBuffer(): ShortArray {
+        val durationMs = 24
+        val numSamples = (SAMPLE_RATE * (durationMs / 1000.0)).toInt()
+        val buffer = ShortArray(numSamples)
+        var phase = 0.0
+        for (i in 0 until numSamples) {
+            val progress = i.toDouble() / numSamples
+            // Crisp downward frequency drop from 128 Hz -> 72 Hz for a dry mechanical sub-click
+            val freq = 128.0 - (56.0 * progress)
+            phase += (2.0 * PI * freq) / SAMPLE_RATE
+            val attack = (progress / 0.06).coerceIn(0.0, 1.0)
+            val decay = (1.0 - progress) * (1.0 - progress) * (1.0 - 0.35 * progress)
+            val subBody = sin(phase)
+            val relaySnap = if (progress < 0.14) {
+                sin(phase * 2.0) * (1.0 - progress / 0.14) * 0.28
+            } else {
+                0.0
+            }
+            val sample = ((subBody + relaySnap) * attack * decay * 17500.0)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             buffer[i] = sample.toShort()
         }
         return buffer

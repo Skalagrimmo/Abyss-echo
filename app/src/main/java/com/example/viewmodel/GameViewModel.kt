@@ -363,13 +363,21 @@ class GameViewModel : ViewModel() {
     }
 
     fun selectSkill(skill: CombatSkill) {
+        val skillChanged = _uiState.value.selectedSkill.id != skill.id
         _uiState.update { it.copy(selectedSkill = skill, routePreview = RoutePreviewState()) }
         refreshTacticalGrid()
+        if (skillChanged) {
+            SoundSynthesizer.playUiClick()
+        }
     }
 
-    fun selectEnemyTarget(enemyId: String) {
+    fun selectEnemyTarget(enemyId: String, playClick: Boolean = true) {
+        val targetChanged = _uiState.value.targetEnemyId != enemyId
         _uiState.update { it.copy(targetEnemyId = enemyId) }
         refreshTacticalGrid()
+        if (playClick && targetChanged) {
+            SoundSynthesizer.playUiClick()
+        }
     }
 
     fun handleTileClick(pos: GridPos) {
@@ -392,7 +400,7 @@ class GameViewModel : ViewModel() {
         if (validTargets.contains(pos)) {
             if (enemyAtPos != null) {
                 clearRoutePreview()
-                selectEnemyTarget(enemyAtPos.id)
+                selectEnemyTarget(enemyAtPos.id, playClick = false)
                 executeAttack(enemyAtPos, pos, currentSkill)
                 return
             } else if (propAtPos != null && propAtPos.type.blocksMovement) {
@@ -423,6 +431,7 @@ class GameViewModel : ViewModel() {
                         )
                     )
                 }
+                SoundSynthesizer.playUiClick()
             }
             return
         }
@@ -709,6 +718,19 @@ class GameViewModel : ViewModel() {
         _uiState.update { it.copy(player = player.copy()) }
     }
 
+    fun stabilizeMutations() {
+        val player = _uiState.value.player
+        val outcome = EvolutionEngine.stabilizeMutations(player)
+        if (outcome.success) {
+            SoundSynthesizer.playUiClick()
+            SoundSynthesizer.playMutationChime()
+            triggerBanner(outcome.message, "🩺", 0xFF22C55E)
+            _uiState.update { it.copy(player = player.copy()) }
+        } else {
+            triggerBanner(outcome.message, "⚠️", 0xFFF59E0B)
+        }
+    }
+
     fun dismissHarvest() {
         _uiState.update { it.copy(pendingHarvest = null) }
     }
@@ -784,6 +806,17 @@ class GameViewModel : ViewModel() {
         }
 
         tickTimeAndEntropy()
+
+        val instabilityEffect = EvolutionEngine.applyInstabilityTurnEffects(player)
+        if (instabilityEffect.hpLost > 0 || instabilityEffect.sanityLost > 0) {
+            val fxColor = if (instabilityEffect.tier == StabilityTier.COLLAPSE) 0xFFDC2626 else 0xFFF59E0B
+            val fxText = buildString {
+                if (instabilityEffect.hpLost > 0) append("-${instabilityEffect.hpLost} ❤️ ")
+                if (instabilityEffect.sanityLost > 0) append("-${instabilityEffect.sanityLost} 🧠")
+            }.trim()
+            addFloatingFx(player.pos.x, player.pos.y, fxText, fxColor)
+            instabilityEffect.message?.let { triggerBanner(it, "☣️", fxColor) }
+        }
 
         if (player.isDead) {
             _uiState.update { it.copy(currentScreen = ScreenState.GAME_OVER, deathReason = "Знекровлення у надрах") }

@@ -29,6 +29,70 @@ data class BranchSynergy(
     val apexDesc: String
 )
 
+enum class StabilityTier(
+    val title: String,
+    val shortBadge: String,
+    val riskSummary: String
+) {
+    OPTIMAL(
+        title = "СТАБІЛЬНО",
+        shortBadge = "ОПТИМ.",
+        riskSummary = "Симбіоз у нормі • Негативні ефекти відсутні"
+    ),
+    STRAINED(
+        title = "НАПРУГА",
+        shortBadge = "НАПР.",
+        riskSummary = "Підвищене навантаження • Нові мутації знизять запас"
+    ),
+    UNSTABLE(
+        title = "НЕСТАБІЛЬНІСТЬ",
+        shortBadge = "РИЗИК",
+        riskSummary = "Ризик відторгнення: -2 Глузду наприкінці ходу"
+    ),
+    COLLAPSE(
+        title = "КОЛАПС",
+        shortBadge = "КРИТ.",
+        riskSummary = "Критичне відторгнення: -4 ОЗ та -4 Глузду щоходу"
+    )
+}
+
+data class SlotStabilityReport(
+    val slot: MutationSlot,
+    val mutation: Mutation?,
+    val stabilityPercent: Int,
+    val tier: StabilityTier,
+    val diagnosticNote: String,
+    val overloadPenalty: Int,
+    val synergyBonus: Int
+)
+
+data class StabilizationPlan(
+    val canStabilize: Boolean,
+    val biomassCost: Int,
+    val scrapCost: Int,
+    val corruptionReduction: Int,
+    val sanityGain: Int,
+    val projectedStability: Int,
+    val stabilityGain: Int,
+    val reasonIfUnavailable: String? = null
+)
+
+data class OrganismStabilityReport(
+    val overallPercent: Int,
+    val tier: StabilityTier,
+    val slotReports: Map<MutationSlot, SlotStabilityReport>,
+    val activeBranchCount: Int,
+    val stabilizationPlan: StabilizationPlan
+)
+
+data class StabilityIntegrationDelta(
+    val beforePercent: Int,
+    val afterPercent: Int,
+    val deltaPercent: Int,
+    val beforeTier: StabilityTier,
+    val afterTier: StabilityTier
+)
+
 data class Mutation(
     val id: String,
     val name: String,

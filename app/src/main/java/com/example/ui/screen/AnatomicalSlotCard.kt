@@ -26,8 +26,11 @@ import com.example.model.Mutation
 import com.example.model.MutationCategory
 import com.example.model.MutationSlot
 import com.example.model.SlotIntegrationPulseFx
+import com.example.model.SlotStabilityReport
+import com.example.model.StabilityTier
 import com.example.ui.theme.*
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -38,6 +41,7 @@ fun AnimatedAnatomicalSlotCard(
     activeMutation: Mutation?,
     isInspected: Boolean,
     pulseFx: SlotIntegrationPulseFx?,
+    stabilityReport: SlotStabilityReport? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -78,22 +82,28 @@ fun AnimatedAnatomicalSlotCard(
         }
     }
 
+    val slotTier = stabilityReport?.tier ?: StabilityTier.OPTIMAL
+    val isSlotCritical = activeMutation != null &&
+        (slotTier == StabilityTier.UNSTABLE || slotTier == StabilityTier.COLLAPSE)
+    val slotStabilityColor = stabilityTierColor(slotTier)
+
     val isBursting = surgeProgress.value > 0.005f && surgeProgress.value < 0.995f
     val borderColor = when {
         isBursting -> Color.White.copy(alpha = 0.85f)
         isInspected -> BoneIvory
+        isSlotCritical -> slotStabilityColor.copy(alpha = 0.55f + 0.45f * breath)
         activeMutation != null -> branchPrimary.copy(alpha = 0.55f + 0.45f * breath)
         else -> BorderMetal
     }
 
     Box(
         modifier = modifier
-            .heightIn(min = 58.dp)
+            .heightIn(min = 66.dp)
             .testTag("slot_${slot.name.lowercase()}")
             .clip(CutCornerShape(4.dp))
             .background(if (activeMutation != null) SurfaceVariantIron else AbyssalDark)
             .border(
-                width = if (isBursting || isInspected) 2.dp else 1.2.dp,
+                width = if (isBursting || isInspected || isSlotCritical) 2.dp else 1.2.dp,
                 color = borderColor,
                 shape = CutCornerShape(4.dp)
             )
@@ -266,6 +276,41 @@ fun AnimatedAnatomicalSlotCard(
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
+            }
+
+            if (stabilityReport != null) {
+                Spacer(modifier = Modifier.height(3.dp))
+                val filledSegs = if (activeMutation == null) {
+                    4
+                } else {
+                    ceil((stabilityReport.stabilityPercent / 25.0)).toInt().coerceIn(0, 4)
+                }
+                val barColor = if (activeMutation == null) BorderMetal.copy(alpha = 0.6f) else slotStabilityColor
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .testTag("slot_stability_bar_${slot.name.lowercase()}"),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    for (seg in 1..4) {
+                        val lit = seg <= filledSegs
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .background(
+                                    if (lit) barColor else VoidBlack,
+                                    CutCornerShape(1.dp)
+                                )
+                                .border(
+                                    0.5.dp,
+                                    if (lit) barColor else BorderMetal.copy(alpha = 0.4f),
+                                    CutCornerShape(1.dp)
+                                )
+                        )
+                    }
+                }
             }
         }
     }

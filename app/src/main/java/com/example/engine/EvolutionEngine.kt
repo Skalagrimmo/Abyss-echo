@@ -349,4 +349,247 @@ object EvolutionEngine {
         }
         return null
     }
+
+    fun stabilityTierForPercent(percent: Int): StabilityTier = when {
+        percent >= 75 -> StabilityTier.OPTIMAL
+        percent >= 45 -> StabilityTier.STRAINED
+        percent >= 20 -> StabilityTier.UNSTABLE
+        else -> StabilityTier.COLLAPSE
+    }
+
+    fun evaluateStability(player: Player): OrganismStabilityReport {
+        val synergies = computeBranchSynergies(player)
+        val activeCategories = player.activeMutations.map { it.category }.distinct()
+        val activeBranchCount = activeCategories.size
+
+        // Organism-level stability
+        val corruptionLoad = (player.corruption * 0.55f).toInt()
+        val sanityPenalty = if (player.sanity < 60) ((60 - player.sanity) * 0.5f).toInt() else 0
+        val organStrain = player.activeMutations.sumOf { mut ->
+            ((mut.tier.coerceIn(1, 3) - 1) * 4) + (mut.corruptionIncrease / 5)
+        }
+        val branchFriction = when {
+            activeBranchCount >= 3 -> 16
+            activeBranchCount == 2 -> 7
+            else -> 0
+        }
+        val synergyAnchor = synergies.sumOf { syn ->
+            (if (syn.minorActive) 6 else 0) + (if (syn.apexActive) 6 else 0)
+        }
+
+        val overallPercent = (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction + synergyAnchor)
+            .coerceIn(0, 100)
+        val overallTier = stabilityTierForPercent(overallPercent)
+
+        // Per-slot stability breakdown
+        val slotReports = MutationSlot.entries.associateWith { slot ->
+            val mut = player.activeMutations.find { it.slot == slot }
+            if (mut == null) {
+                SlotStabilityReport(
+                    slot = slot,
+                    mutation = null,
+                    stabilityPercent = 100,
+                    tier = StabilityTier.OPTIMAL,
+                    diagnosticNote = "Слот вільний — тканина не навантажена",
+                    overloadPenalty = 0,
+                    synergyBonus = 0
+                )
+            } else {
+                val sameBranchCount = player.activeMutations.count { it.category == mut.category }
+                val organBurden = mut.corruptionIncrease + ((mut.tier.coerceIn(1, 3) - 1) * 8)
+                val globalBleed = (player.corruption / 4) + ((60 - player.sanity).coerceAtLeast(0) / 3)
+                val slotConflict = if (sameBranchCount == 1 && activeBranchCount >= 2) 12 else 0
+                val overloadPenalty = organBurden + globalBleed + slotConflict
+                val synergyBonus = when {
+                    sameBranchCount >= 3 -> 14
+                    sameBranchCount == 2 -> 8
+                    else -> 0
+                }
+                val slotPercent = (100 - overloadPenalty + synergyBonus).coerceIn(0, 100)
+                val slotTier = stabilityTierForPercent(slotPercent)
+                val note = when {
+                    slotTier == StabilityTier.COLLAPSE -> "Критичне перевантаження слоту"
+                    sameBranchCount >= 3 -> "Апекс-резонанс гілки стабілізує імплант"
+                    sameBranchCount == 2 -> "Парна синергія гілки утримує форму"
+                    slotConflict > 0 -> "Конфлікт із сусідніми гілками (-12%)"
+                    mut.tier >= 3 -> "Висока напруга III рангу"
+                    else -> "Стандартне біомеханічне навантаження"
+                }
+                SlotStabilityReport(
+                    slot = slot,
+                    mutation = mut,
+                    stabilityPercent = slotPercent,
+                    tier = slotTier,
+                    diagnosticNote = note,
+                    overloadPenalty = overloadPenalty,
+                    synergyBonus = synergyBonus
+                )
+            }
+        }
+
+        val stabilizationPlan = buildStabilizationPlan(player, overallPercent)
+        return OrganismStabilityReport(
+            overallPercent = overallPercent,
+            tier = overallTier,
+            slotReports = slotReports,
+            activeBranchCount = activeBranchCount,
+            stabilizationPlan = stabilizationPlan
+        )
+    }
+
+    private fun buildStabilizationPlan(player: Player, currentStability: Int): StabilizationPlan {
+        val biomassCost = (8 + (player.activeMutations.size * 2)).coerceIn(8, 18)
+        val scrapCost = (8 + (player.activeMutations.size * 2)).coerceIn(8, 18)
+        val needsStabilization = currentStability < 95 && (player.corruption > 0 || player.sanity < player.maxSanity)
+
+        val simulated = player.copy(
+            corruption = (player.corruption - 14).coerceIn(0, player.maxCorruption),
+            sanity = (player.sanity + 12).coerceIn(0, player.maxSanity),
+            activeMutations = player.activeMutations.toMutableList(),
+            knownSkills = player.knownSkills.toMutableList()
+        )
+        val projected = evaluateStabilityScoreOnly(simulated)
+        val gain = (projected - currentStability).coerceAtLeast(0)
+
+        if (!needsStabilization || gain == 0) {
+            return StabilizationPlan(
+                canStabilize = false,
+                biomassCost = biomassCost,
+                scrapCost = scrapCost,
+                corruptionReduction = 0,
+                sanityGain = 0,
+                projectedStability = currentStability,
+                stabilityGain = 0,
+                reasonIfUnavailable = "Стабільність уже в оптимумі"
+            )
+        }
+
+        val hasResources = player.biomass >= biomassCost && player.scrap >= scrapCost
+        return StabilizationPlan(
+            canStabilize = hasResources,
+            biomassCost = biomassCost,
+            scrapCost = scrapCost,
+            corruptionReduction = (player.corruption - simulated.corruption).coerceAtLeast(0),
+            sanityGain = (simulated.sanity - player.sanity).coerceAtLeast(0),
+            projectedStability = projected,
+            stabilityGain = gain,
+            reasonIfUnavailable = if (hasResources) null else "Потрібно $biomassCost Біо / $scrapCost Брухту"
+        )
+    }
+
+    private fun evaluateStabilityScoreOnly(player: Player): Int {
+        val synergies = computeBranchSynergies(player)
+        val activeBranchCount = player.activeMutations.map { it.category }.distinct().size
+        val corruptionLoad = (player.corruption * 0.55f).toInt()
+        val sanityPenalty = if (player.sanity < 60) ((60 - player.sanity) * 0.5f).toInt() else 0
+        val organStrain = player.activeMutations.sumOf { mut ->
+            ((mut.tier.coerceIn(1, 3) - 1) * 4) + (mut.corruptionIncrease / 5)
+        }
+        val branchFriction = when {
+            activeBranchCount >= 3 -> 16
+            activeBranchCount == 2 -> 7
+            else -> 0
+        }
+        val synergyAnchor = synergies.sumOf { syn ->
+            (if (syn.minorActive) 6 else 0) + (if (syn.apexActive) 6 else 0)
+        }
+        return (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction + synergyAnchor).coerceIn(0, 100)
+    }
+
+    fun previewStabilityDelta(
+        player: Player,
+        candidate: Mutation,
+        deductCosts: Boolean
+    ): StabilityIntegrationDelta {
+        val beforePercent = evaluateStabilityScoreOnly(player)
+        val beforeTier = stabilityTierForPercent(beforePercent)
+        val clone = player.copy(
+            activeMutations = player.activeMutations.toMutableList(),
+            knownSkills = player.knownSkills.toMutableList(),
+            harvestedOrgans = player.harvestedOrgans.toMutableList()
+        )
+        val outcome = integrateMutation(clone, candidate, deductCosts = deductCosts)
+        val afterPercent = if (outcome.success) evaluateStabilityScoreOnly(clone) else beforePercent
+        return StabilityIntegrationDelta(
+            beforePercent = beforePercent,
+            afterPercent = afterPercent,
+            deltaPercent = afterPercent - beforePercent,
+            beforeTier = beforeTier,
+            afterTier = stabilityTierForPercent(afterPercent)
+        )
+    }
+
+    data class StabilizationOutcome(
+        val success: Boolean,
+        val beforeStability: Int,
+        val afterStability: Int,
+        val message: String
+    )
+
+    fun stabilizeMutations(player: Player): StabilizationOutcome {
+        val beforeReport = evaluateStability(player)
+        val plan = beforeReport.stabilizationPlan
+        if (!plan.canStabilize) {
+            return StabilizationOutcome(
+                success = false,
+                beforeStability = beforeReport.overallPercent,
+                afterStability = beforeReport.overallPercent,
+                message = plan.reasonIfUnavailable ?: "Неможливо стабілізувати."
+            )
+        }
+        player.biomass = (player.biomass - plan.biomassCost).coerceAtLeast(0)
+        player.scrap = (player.scrap - plan.scrapCost).coerceAtLeast(0)
+        player.corruption = (player.corruption - plan.corruptionReduction).coerceIn(0, player.maxCorruption)
+        player.sanity = (player.sanity + plan.sanityGain).coerceIn(0, player.maxSanity)
+
+        val afterPercent = evaluateStabilityScoreOnly(player)
+        return StabilizationOutcome(
+            success = true,
+            beforeStability = beforeReport.overallPercent,
+            afterStability = afterPercent,
+            message = "Стабілізовано: ${beforeReport.overallPercent}% → ${afterPercent}% (-${plan.corruptionReduction}% спотв.)"
+        )
+    }
+
+    data class InstabilityTurnEffect(
+        val tier: StabilityTier,
+        val hpLost: Int,
+        val sanityLost: Int,
+        val message: String?
+    )
+
+    fun applyInstabilityTurnEffects(player: Player): InstabilityTurnEffect {
+        if (player.activeMutations.isEmpty()) {
+            return InstabilityTurnEffect(StabilityTier.OPTIMAL, 0, 0, null)
+        }
+        val report = evaluateStability(player)
+        return when (report.tier) {
+            StabilityTier.UNSTABLE -> {
+                val prevSanity = player.sanity
+                player.sanity = (player.sanity - 2).coerceAtLeast(0)
+                val lostSanity = (prevSanity - player.sanity).coerceAtLeast(0)
+                InstabilityTurnEffect(
+                    tier = report.tier,
+                    hpLost = 0,
+                    sanityLost = lostSanity,
+                    message = if (lostSanity > 0) "⚡ Нестабільність мутацій: -$lostSanity 🧠" else null
+                )
+            }
+            StabilityTier.COLLAPSE -> {
+                val prevSanity = player.sanity
+                val prevHp = player.currentHp
+                player.sanity = (player.sanity - 4).coerceAtLeast(0)
+                player.currentHp = (player.currentHp - 4).coerceAtLeast(1)
+                val lostSanity = (prevSanity - player.sanity).coerceAtLeast(0)
+                val lostHp = (prevHp - player.currentHp).coerceAtLeast(0)
+                InstabilityTurnEffect(
+                    tier = report.tier,
+                    hpLost = lostHp,
+                    sanityLost = lostSanity,
+                    message = "☣️ Колапс симбіозу: -$lostHp ❤️ -$lostSanity 🧠"
+                )
+            }
+            else -> InstabilityTurnEffect(report.tier, 0, 0, null)
+        }
+    }
 }

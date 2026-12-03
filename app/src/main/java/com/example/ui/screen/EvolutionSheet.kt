@@ -40,6 +40,7 @@ fun EvolutionSheet(
     onIntegrateBioBank: (String) -> Unit = {},
     onSalvageBioBank: (String) -> Unit = {},
     onRemoveSlot: (MutationSlot) -> Unit = {},
+    onStabilize: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -55,6 +56,15 @@ fun EvolutionSheet(
 
     val synergies = remember(player.activeMutations.toList()) {
         EvolutionEngine.computeBranchSynergies(player)
+    }
+    val stabilityReport = remember(
+        player.activeMutations.toList(),
+        player.corruption,
+        player.sanity,
+        player.biomass,
+        player.scrap
+    ) {
+        EvolutionEngine.evaluateStability(player)
     }
 
     Column(
@@ -115,9 +125,17 @@ fun EvolutionSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Anatomical Slots (5 Slots with Tier I-III & Interactive Inspector)
+        // Biomechanical Stability Console + Stabilization Action
+        OrganismStabilityConsoleCard(
+            report = stabilityReport,
+            onStabilize = onStabilize
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Anatomical Slots (5 Slots with Tier I-III, Stability Micro-Bar & Interactive Inspector)
         Text(
             text = "АНАТОМІЧНІ СЛОТИ (${player.activeMutations.size}/5) — НАТИСНІТЬ ДЛЯ ОГЛЯДУ:",
             color = AshGrey,
@@ -136,6 +154,7 @@ fun EvolutionSheet(
                     activeMutation = activeInSlot,
                     isInspected = inspectedSlot == slot,
                     pulseFx = activeSlotPulse,
+                    stabilityReport = stabilityReport.slotReports[slot],
                     onClick = {
                         inspectedSlot = if (inspectedSlot == slot) null else slot
                     },
@@ -144,10 +163,12 @@ fun EvolutionSheet(
             }
         }
 
-        // Expanded Slot Inspector
+        // Expanded Slot Inspector with Per-Slot Stability Diagnostic
         val inspectedMutation = inspectedSlot?.let { s -> player.activeMutations.find { it.slot == s } }
+        val inspectedStability = inspectedSlot?.let { s -> stabilityReport.slotReports[s] }
         AnimatedVisibility(visible = inspectedMutation != null) {
             if (inspectedMutation != null) {
+                val slotTierColor = stabilityTierColor(inspectedStability?.tier ?: StabilityTier.OPTIMAL)
                 Spacer(modifier = Modifier.height(6.dp))
                 PixelCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -160,13 +181,35 @@ fun EvolutionSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${inspectedMutation.name} [Ранг ${inspectedMutation.tierRoman()}]",
-                                color = BoneIvory,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${inspectedMutation.name} [Ранг ${inspectedMutation.tierRoman()}]",
+                                    color = BoneIvory,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                if (inspectedStability != null) {
+                                    Text(
+                                        text = "${inspectedStability.stabilityPercent}%",
+                                        color = slotTierColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                            if (inspectedStability != null) {
+                                Text(
+                                    text = "🩺 ${inspectedStability.tier.title}: ${inspectedStability.diagnosticNote}",
+                                    color = slotTierColor,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                             Text(
                                 text = "✨ ${inspectedMutation.passiveDescription ?: inspectedMutation.trait.passiveSummary}",
                                 color = ForgeAmber,
@@ -391,6 +434,15 @@ fun EvolutionSheet(
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            if (canIntegrate) {
+                                val organDelta = EvolutionEngine.previewStabilityDelta(
+                                    player = player,
+                                    candidate = organ.toMutation(),
+                                    deductCosts = false
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                StabilityDeltaBadge(delta = organDelta)
+                            }
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -539,6 +591,15 @@ fun EvolutionSheet(
                                         Text("Глузд: -${mutation.sanityCost}", color = SanityCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                                     }
                                     Text("Спотв: +${mutation.corruptionIncrease}%", color = EldritchViolet, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                }
+                                if (!isMaxed) {
+                                    val stabilityDelta = EvolutionEngine.previewStabilityDelta(
+                                        player = player,
+                                        candidate = mutation,
+                                        deductCosts = true
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    StabilityDeltaBadge(delta = stabilityDelta)
                                 }
                             }
 

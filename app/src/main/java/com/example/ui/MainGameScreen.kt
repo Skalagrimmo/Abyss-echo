@@ -118,6 +118,7 @@ fun MainGameScreen(
                         onIntegrateBioBank = { organId -> viewModel.integrateBioBankOrgan(organId) },
                         onSalvageBioBank = { organId -> viewModel.salvageBioBankOrgan(organId) },
                         onRemoveSlot = { slot -> viewModel.removeSlotMutation(slot) },
+                        onStabilize = { viewModel.stabilizeMutations() },
                         onBack = { viewModel.navigateTo(ScreenState.DUNGEON) }
                     )
                 }
