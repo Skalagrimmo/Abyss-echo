@@ -83,7 +83,10 @@ data class OrganismStabilityReport(
     val slotReports: Map<MutationSlot, SlotStabilityReport>,
     val activeBranchCount: Int,
     val stabilizationPlan: StabilizationPlan
-)
+) {
+    val isOverheated: Boolean
+        get() = overallPercent < 20
+}
 
 data class StabilityIntegrationDelta(
     val beforePercent: Int,

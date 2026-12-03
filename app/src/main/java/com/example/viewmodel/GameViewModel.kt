@@ -676,9 +676,13 @@ class GameViewModel : ViewModel() {
 
     fun integrateBioBankOrgan(organId: String) {
         val player = _uiState.value.player
+        val wasOverheated = EvolutionEngine.isOverheated(player)
         val outcome = EvolutionEngine.integrateBioBankOrgan(player, organId)
         if (outcome.success) {
             SoundSynthesizer.playMutationChime()
+            if (!wasOverheated && EvolutionEngine.isOverheated(player)) {
+                SoundSynthesizer.playOverheatPulse()
+            }
             val resulting = outcome.resultingMutation
             val text = if (outcome.unlockedSynergyTitle != null) {
                 "${outcome.message} • ${outcome.unlockedSynergyTitle}"
@@ -908,9 +912,13 @@ class GameViewModel : ViewModel() {
 
     fun acquireMutation(mutation: Mutation, deductCosts: Boolean = true) {
         val player = _uiState.value.player
+        val wasOverheated = EvolutionEngine.isOverheated(player)
         val outcome = EvolutionEngine.integrateMutation(player, mutation, deductCosts = deductCosts)
         if (outcome.success) {
             SoundSynthesizer.playMutationChime()
+            if (!wasOverheated && EvolutionEngine.isOverheated(player)) {
+                SoundSynthesizer.playOverheatPulse()
+            }
             val resulting = outcome.resultingMutation ?: mutation
             val text = if (outcome.unlockedSynergyTitle != null) {
                 "${outcome.message} • ${outcome.unlockedSynergyTitle}"

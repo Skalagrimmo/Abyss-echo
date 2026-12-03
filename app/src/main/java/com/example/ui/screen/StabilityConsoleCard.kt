@@ -2,12 +2,14 @@ package com.example.ui.screen
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,7 +20,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -232,5 +238,177 @@ fun StabilityDeltaBadge(
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
         )
+    }
+}
+
+@Composable
+fun OverheatAlertBanner(
+    overallPercent: Int,
+    canStabilize: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "overheat_banner_pulse")
+    val flicker by pulseTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "overheat_banner_alpha"
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("overheat_alert_banner")
+            .clip(CutCornerShape(4.dp))
+            .background(BloodCrimson.copy(alpha = 0.22f * flicker))
+            .border(1.5.dp, BloodCrimson.copy(alpha = flicker), CutCornerShape(4.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "☣️ ПЕРЕГРІВ СИМБІОЗУ (${overallPercent}%)",
+                color = BoneIvory,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = if (canStabilize) {
+                    "Критичне відторгнення! Натисніть СТАБІЛІЗУВАТИ або вилучіть слот."
+                } else {
+                    "Критичне відторгнення! Вилучіть перевантажений слот або поповніть ресурси."
+                },
+                color = ForgeAmber,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        Text(
+            text = "КРИТ.",
+            color = BloodCrimson,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+fun OverheatScreenOverlay(
+    isOverheated: Boolean,
+    coolingPulseProgress: Float,
+    modifier: Modifier = Modifier
+) {
+    val overheatAlpha by animateFloatAsState(
+        targetValue = if (isOverheated) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "overheat_overlay_fade"
+    )
+    val isCooling = coolingPulseProgress > 0.01f && coolingPulseProgress < 0.99f
+    if (overheatAlpha <= 0.005f && !isCooling) return
+
+    val transition = rememberInfiniteTransition(label = "overheat_screen_fx")
+    val vignetteBreath by transition.animateFloat(
+        initialValue = 0.48f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "vignette_breath"
+    )
+    val scanlineFlicker by transition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 150, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scanline_flicker"
+    )
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("overheat_screen_overlay")
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        if (overheatAlpha > 0.005f) {
+            val strength = overheatAlpha * vignetteBreath
+            val maxDim = maxOf(w, h)
+
+            // 1. Pulsing radial crimson vignette around edges while keeping center legible
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    0.55f to BloodCrimson.copy(alpha = 0.05f * strength),
+                    0.85f to BloodCrimson.copy(alpha = 0.24f * strength),
+                    1.0f to BloodCrimson.copy(alpha = 0.44f * strength),
+                    center = Offset(w / 2f, h / 2f),
+                    radius = maxDim * 0.72f
+                ),
+                size = size
+            )
+
+            // 2. Subtle 16-bit crimson scanline flicker
+            val stepPx = 6.dp.toPx().coerceAtLeast(8f)
+            val lineAlpha = 0.045f * overheatAlpha * scanlineFlicker
+            var yPos = 0f
+            while (yPos < h) {
+                drawLine(
+                    color = BloodCrimson.copy(alpha = lineAlpha),
+                    start = Offset(0f, yPos),
+                    end = Offset(w, yPos),
+                    strokeWidth = 1.5f
+                )
+                yPos += stepPx
+            }
+
+            // 3. Flickering perimeter hazard frame + corner brackets
+            val borderStroke = 3.dp.toPx()
+            drawRect(
+                color = BloodCrimson.copy(alpha = 0.78f * strength),
+                topLeft = Offset(borderStroke / 2f, borderStroke / 2f),
+                size = Size(w - borderStroke, h - borderStroke),
+                style = Stroke(width = borderStroke)
+            )
+            drawRect(
+                color = SlagEmber.copy(alpha = 0.35f * overheatAlpha * scanlineFlicker),
+                topLeft = Offset(borderStroke * 2f, borderStroke * 2f),
+                size = Size((w - borderStroke * 4f).coerceAtLeast(1f), (h - borderStroke * 4f).coerceAtLeast(1f)),
+                style = Stroke(width = 1.5f)
+            )
+        }
+
+        // 4. Cool cyan/emerald recovery discharge flash when stabilized >= 20%
+        if (isCooling) {
+            val fade = (1f - coolingPulseProgress).coerceIn(0f, 1f)
+            val maxDim = maxOf(w, h)
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    0.52f to SanityCyan.copy(alpha = 0.08f * fade),
+                    1.0f to ToxicGreen.copy(alpha = 0.34f * fade),
+                    center = Offset(w / 2f, h / 2f),
+                    radius = maxDim * (0.55f + coolingPulseProgress * 0.35f)
+                ),
+                size = size
+            )
+            val coolStroke = (4.dp.toPx() * fade).coerceAtLeast(1f)
+            drawRect(
+                color = SanityCyan.copy(alpha = 0.85f * fade),
+                topLeft = Offset(coolStroke / 2f, coolStroke / 2f),
+                size = Size(w - coolStroke, h - coolStroke),
+                style = Stroke(width = coolStroke)
+            )
+        }
     }
 }

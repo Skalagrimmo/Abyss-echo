@@ -357,6 +357,10 @@ object EvolutionEngine {
         else -> StabilityTier.COLLAPSE
     }
 
+    fun isOverheated(player: Player): Boolean = evaluateStabilityScoreOnly(player) < 20
+
+    fun isOverheated(report: OrganismStabilityReport): Boolean = report.overallPercent < 20
+
     fun evaluateStability(player: Player): OrganismStabilityReport {
         val synergies = computeBranchSynergies(player)
         val activeCategories = player.activeMutations.map { it.category }.distinct()

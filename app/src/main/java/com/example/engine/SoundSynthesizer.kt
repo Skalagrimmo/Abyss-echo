@@ -13,6 +13,7 @@ import kotlin.math.sin
 object SoundSynthesizer {
     private const val SAMPLE_RATE = 22050
     internal const val UI_CLICK_COOLDOWN_MS = 55L
+    internal const val OVERHEAT_PULSE_COOLDOWN_MS = 280L
     @Volatile
     var isMuted: Boolean = false
     @Volatile
@@ -26,6 +27,14 @@ object SoundSynthesizer {
     val uiClickTriggerCount: Int
         get() = _uiClickTriggerCount
 
+    private val overheatLock = Any()
+    @Volatile
+    private var lastOverheatTimestampMs: Long = Long.MIN_VALUE
+    @Volatile
+    private var _overheatPulseCount: Int = 0
+    val overheatPulseCount: Int
+        get() = _overheatPulseCount
+
     private val audioScope = CoroutineScope(Dispatchers.IO)
     private val soundQueue = Channel<ShortArray>(capacity = 4)
 
@@ -36,6 +45,7 @@ object SoundSynthesizer {
     private val chimeBuffer: ShortArray by lazy { generateChimeBuffer() }
     private val stepBuffer: ShortArray by lazy { generateStepBuffer() }
     private val uiClickBuffer: ShortArray by lazy { generateUiClickBuffer() }
+    private val overheatPulseBuffer: ShortArray by lazy { generateOverheatPulseBuffer() }
 
     init {
         // Single background worker loop that handles audio playback without thread creation
@@ -136,6 +146,28 @@ object SoundSynthesizer {
             lastUiClickTimestampMs = Long.MIN_VALUE
             _uiClickTriggerCount = 0
         }
+        synchronized(overheatLock) {
+            lastOverheatTimestampMs = Long.MIN_VALUE
+            _overheatPulseCount = 0
+        }
+    }
+
+    /**
+     * Plays a dual low-frequency biomechanical warning thud when mutation stability drops < 20%.
+     */
+    fun playOverheatPulse(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isMuted || sfxVolume <= 0.01f) return false
+        synchronized(overheatLock) {
+            if (lastOverheatTimestampMs != Long.MIN_VALUE &&
+                (nowMs - lastOverheatTimestampMs) < OVERHEAT_PULSE_COOLDOWN_MS
+            ) {
+                return false
+            }
+            lastOverheatTimestampMs = nowMs
+            _overheatPulseCount++
+        }
+        soundQueue.trySend(overheatPulseBuffer)
+        return true
     }
 
     private fun generateStrikeBuffer(): ShortArray {
@@ -233,6 +265,38 @@ object SoundSynthesizer {
                 0.0
             }
             val sample = ((subBody + relaySnap) * attack * decay * 17500.0)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            buffer[i] = sample.toShort()
+        }
+        return buffer
+    }
+
+    internal fun generateOverheatPulseBuffer(): ShortArray {
+        val durationMs = 150
+        val numSamples = (SAMPLE_RATE * (durationMs / 1000.0)).toInt()
+        val buffer = ShortArray(numSamples)
+        var phase = 0.0
+        for (i in 0 until numSamples) {
+            val progress = i.toDouble() / numSamples
+            // Two urgent low-frequency pulses (0.0..0.38 and 0.48..0.92) at 96 Hz -> 72 Hz
+            val localPulse = when {
+                progress < 0.38 -> {
+                    val p = progress / 0.38
+                    val atk = (p / 0.1).coerceIn(0.0, 1.0)
+                    atk * (1.0 - p) * (1.0 - p)
+                }
+                progress in 0.48..0.92 -> {
+                    val p = (progress - 0.48) / 0.44
+                    val atk = (p / 0.1).coerceIn(0.0, 1.0)
+                    atk * (1.0 - p) * (1.0 - p)
+                }
+                else -> 0.0
+            }
+            val freq = if (progress < 0.45) 96.0 else 74.0
+            phase += (2.0 * PI * freq) / SAMPLE_RATE
+            val wave = sin(phase) * 0.8 + sin(phase * 1.5) * 0.2
+            val sample = (wave * localPulse * 22000.0)
                 .toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             buffer[i] = sample.toShort()

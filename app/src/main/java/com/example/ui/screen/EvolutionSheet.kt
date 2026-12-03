@@ -2,6 +2,9 @@ package com.example.ui.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.EvolutionEngine
 import com.example.engine.SlotIntegrationPreview
+import com.example.engine.SoundSynthesizer
 import com.example.model.*
 import com.example.ui.components.PixelCard
 import com.example.ui.components.RetroButton
@@ -66,36 +70,68 @@ fun EvolutionSheet(
     ) {
         EvolutionEngine.evaluateStability(player)
     }
+    val isOverheated = stabilityReport.isOverheated
+    var wasOverheated by remember { mutableStateOf(false) }
+    val coolingPulseProgress = remember { Animatable(0f) }
 
-    Column(
+    LaunchedEffect(isOverheated) {
+        if (isOverheated && !wasOverheated) {
+            SoundSynthesizer.playOverheatPulse()
+            coolingPulseProgress.snapTo(0f)
+        } else if (!isOverheated && wasOverheated) {
+            coolingPulseProgress.snapTo(0.02f)
+            coolingPulseProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 420, easing = LinearOutSlowInEasing)
+            )
+            coolingPulseProgress.snapTo(0f)
+        }
+        wasOverheated = isOverheated
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(VoidBlack)
-            .padding(12.dp)
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
         ) {
-            Text(
-                text = "🧬 ЛАБОРАТОРІЯ ЕВОЛЮЦІЇ",
-                color = EldritchViolet,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-            RetroButton(
-                text = "НАЗАД",
-                onClick = onBack,
-                color = SurfaceVariantIron,
-                textColor = BoneIvory,
-                testTag = "btn_back_evolution"
-            )
-        }
+            // Top Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "🧬 ЛАБОРАТОРІЯ ЕВОЛЮЦІЇ",
+                    color = if (isOverheated) BloodCrimson else EldritchViolet,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                RetroButton(
+                    text = "НАЗАД",
+                    onClick = onBack,
+                    color = SurfaceVariantIron,
+                    textColor = BoneIvory,
+                    testTag = "btn_back_evolution"
+                )
+            }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            AnimatedVisibility(visible = isOverheated) {
+                Column {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OverheatAlertBanner(
+                        overallPercent = stabilityReport.overallPercent,
+                        canStabilize = stabilityReport.stabilizationPlan.canStabilize
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
         // Resources & Vitals Strip
         PixelCard(
@@ -618,6 +654,12 @@ fun EvolutionSheet(
                 }
             }
         }
+        }
+
+        OverheatScreenOverlay(
+            isOverheated = isOverheated,
+            coolingPulseProgress = coolingPulseProgress.value
+        )
     }
 }
 

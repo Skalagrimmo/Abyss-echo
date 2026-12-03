@@ -1105,6 +1105,64 @@ class ExampleRobolectricTest {
         assertTrue(afterPlayer.corruption < corruptionBefore)
         assertTrue(afterReport.overallPercent > stabilityBeforeAction)
     }
+
+    @Test
+    fun `overheat threshold activates below 20 percent, triggers alarm pulse, and clears upon stabilization`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        val prevVol = SoundSynthesizer.sfxVolume
+        try {
+            SoundSynthesizer.isMuted = false
+            SoundSynthesizer.sfxVolume = 0.85f
+            SoundSynthesizer.resetUiClickStatsForTest()
+
+            // Verify overheat pulse buffer waveform (dual low-freq pulse ~150ms)
+            val pulseBuf = SoundSynthesizer.generateOverheatPulseBuffer()
+            assertTrue(pulseBuf.size in 3000..3600)
+            assertTrue(SoundSynthesizer.playOverheatPulse(nowMs = 1000L))
+            assertFalse("Cooldown suppresses rapid overheat repeat", SoundSynthesizer.playOverheatPulse(nowMs = 1100L))
+            assertEquals(1, SoundSynthesizer.overheatPulseCount)
+
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            SoundSynthesizer.resetUiClickStatsForTest()
+
+            val player = vm.uiState.value.player
+            player.biomass = 120
+            player.scrap = 120
+            player.sanity = 32
+            player.corruption = 45
+            player.activeMutations.clear()
+            player.activeMutations.add(
+                MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }.copy(tier = 3, isAcquired = true)
+            )
+            player.activeMutations.add(
+                MutationCatalog.allMutations.first { it.id == "mut_hydraulic_piston" }.copy(tier = 2, isAcquired = true)
+            )
+
+            // Above 20% before adding final conflicting occult mutation
+            val beforeReport = com.example.engine.EvolutionEngine.evaluateStability(player)
+            assertFalse("Expected non-overheated state >= 20%, got ${beforeReport.overallPercent}%", beforeReport.isOverheated)
+
+            // Acquiring occult core drops stability < 20% -> triggers overheat state & warning pulse
+            val bloodSigil = MutationCatalog.allMutations.first { it.id == "mut_blood_inscription" }
+            vm.acquireMutation(bloodSigil, deductCosts = false)
+            val overheatedReport = com.example.engine.EvolutionEngine.evaluateStability(vm.uiState.value.player)
+            assertTrue("Expected < 20% stability, got ${overheatedReport.overallPercent}%", overheatedReport.overallPercent < 20)
+            assertTrue(overheatedReport.isOverheated)
+            assertTrue(com.example.engine.EvolutionEngine.isOverheated(vm.uiState.value.player))
+            assertEquals(1, SoundSynthesizer.overheatPulseCount)
+
+            // Stabilizing cools organism back to >= 20%
+            vm.stabilizeMutations()
+            val cooledReport = com.example.engine.EvolutionEngine.evaluateStability(vm.uiState.value.player)
+            assertTrue("Expected stabilization recovery >= 20%, got ${cooledReport.overallPercent}%", cooledReport.overallPercent >= 20)
+            assertFalse(cooledReport.isOverheated)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+            SoundSynthesizer.sfxVolume = prevVol
+            SoundSynthesizer.resetUiClickStatsForTest()
+        }
+    }
 }
 
 
