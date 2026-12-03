@@ -1636,7 +1636,58 @@ class ExampleRobolectricTest {
         } finally {
             SoundSynthesizer.isMuted = prevMuted
         }
+    } 
+    @Test
+    fun `end turn advances the clock once and engraves overheat sin on the completed turn`() {
+        val previousMuted = SoundSynthesizer.isMuted
+        try {
+            SoundSynthesizer.isMuted = true
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            val dungeon = vm.currentDungeon!!
+            dungeon.enemies.clear()
+            dungeon.props.clear()
+
+            val player = vm.uiState.value.player
+            player.sanity = 0
+            player.corruption = player.maxCorruption
+            player.overheatPressure = 70
+            assertTrue(com.example.engine.EvolutionEngine.isOverheated(player))
+
+            vm.endTurn()
+
+            val state = vm.uiState.value
+            assertEquals("One completed turn must advance the clock exactly once", 1, state.turnCount)
+            assertEquals(1, state.player.activeSins.size)
+            assertEquals("The sin must record the actual completed turn", 1, state.player.activeSins.single().engravedTurn)
+            assertEquals(5, state.player.overheatPressure)
+        } finally {
+            SoundSynthesizer.isMuted = previousMuted
+        }
     }
+
+    @Test
+    fun `every generated floor has at least one reachable essence crystal across seeds`() {
+        for (floorNumber in 1..3) {
+            for (seed in 0L until 24L) {
+                val floor = DungeonGenerator.generateFloor(floorNumber, seed = seed)
+                val crystals = floor.tiles.flatten().filter { it.essenceLoot > 0 }
+                assertTrue(
+                    "Expected Essence on floor $floorNumber with seed $seed",
+                    crystals.isNotEmpty()
+                )
+                assertTrue(
+                    "Essence must be placed on walkable tiles",
+                    crystals.all { it.isWalkable }
+                )
+                assertTrue(
+                    "Essence crystal count must stay within the configured cap",
+                    crystals.size <= 2
+                )
+            }
+        }
+    }
+
 }
 
 

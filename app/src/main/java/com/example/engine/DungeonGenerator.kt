@@ -263,6 +263,57 @@ object DungeonGenerator {
             if (placed && crystalsSpawned >= maxCrystals) break
         }
 
+        // Deterministic fallback: avoid a floor with no Essence if the random samples all miss.
+        if (crystalsSpawned == 0) {
+            var fallbackPos: GridPos? = null
+            for (room in rooms) {
+                if (room == startRoom) continue
+                for (y in room.y until (room.y + room.h).coerceAtMost(height - 1)) {
+                    for (x in room.x until (room.x + room.w).coerceAtMost(width - 1)) {
+                        val pos = GridPos(x, y)
+                        val tile = tiles[x][y]
+                        if (pos != playerStart && pos != exitPos &&
+                            tile.type == TileType.FLOOR &&
+                            tile.essenceLoot == 0 &&
+                            enemies.none { it.pos == pos } &&
+                            props.none { it.pos == pos }
+                        ) {
+                            fallbackPos = pos
+                            break
+                        }
+                    }
+                    if (fallbackPos != null) break
+                }
+                if (fallbackPos != null) break
+            }
+
+            // If every chamber sample is occupied, use any remaining free floor cell.
+            if (fallbackPos == null) {
+                for (y in 1 until height - 1) {
+                    for (x in 1 until width - 1) {
+                        val pos = GridPos(x, y)
+                        val tile = tiles[x][y]
+                        if (pos != playerStart && pos != exitPos &&
+                            tile.type == TileType.FLOOR &&
+                            tile.essenceLoot == 0 &&
+                            enemies.none { it.pos == pos } &&
+                            props.none { it.pos == pos }
+                        ) {
+                            fallbackPos = pos
+                            break
+                        }
+                    }
+                    if (fallbackPos != null) break
+                }
+            }
+
+            fallbackPos?.let { pos ->
+                tiles[pos.x][pos.y].essenceLoot =
+                    if (floorNumber >= 3) 2 + random.nextInt(2) else 1 + random.nextInt(2)
+                crystalsSpawned = 1
+            }
+        }
+
         val dilemma = when (floorNumber) {
             1 -> DilemmaCatalog.dilemmas[0]
             2 -> DilemmaCatalog.dilemmas[1]
