@@ -155,6 +155,65 @@ data class SynergyGraphReport(
     val focusSummary: String?
 )
 
+enum class EvolutionSinType(
+    val title: String,
+    val boundSlot: MutationSlot,
+    val debuffSummary: String,
+    val runeTitle: String
+) {
+    AVARICE(
+        title = "Гріх Жадоби",
+        boundSlot = MutationSlot.HEAD,
+        debuffSummary = "-2 Огляду • -10 макс. Глузду",
+        runeTitle = "Око Порожнечі"
+    ),
+    WRATH(
+        title = "Гріх Люті",
+        boundSlot = MutationSlot.ARMS,
+        debuffSummary = "-3 Броні",
+        runeTitle = "Схрещені Леза"
+    ),
+    GLUTTONY(
+        title = "Гріх Ненаситності",
+        boundSlot = MutationSlot.TORSO,
+        debuffSummary = "-15 макс. ОЗ",
+        runeTitle = "Паща Ребер"
+    ),
+    PRIDE(
+        title = "Гріх Гордині",
+        boundSlot = MutationSlot.LEGS,
+        debuffSummary = "-3 Сили атаки",
+        runeTitle = "Зламане Коло"
+    ),
+    DECAY(
+        title = "Гріх Розпаду",
+        boundSlot = MutationSlot.CORE,
+        debuffSummary = "-1 макс. ОД • -5% стабільності",
+        runeTitle = "Спіраль Розпаду"
+    )
+}
+
+data class EvolutionSin(
+    val type: EvolutionSinType,
+    val engravedTurn: Int = 0
+)
+
+data class SinProgressionOutcome(
+    val pressureDelta: Int,
+    val newPressure: Int,
+    val engravedSin: EvolutionSin? = null,
+    val message: String? = null
+)
+
+data class PurifySinOutcome(
+    val success: Boolean,
+    val sinType: EvolutionSinType,
+    val essenceCost: Int = 5,
+    val biomassCost: Int = 10,
+    val scrapCost: Int = 10,
+    val message: String
+)
+
 data class Mutation(
     val id: String,
     val name: String,

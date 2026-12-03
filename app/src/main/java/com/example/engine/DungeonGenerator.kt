@@ -236,6 +236,33 @@ object DungeonGenerator {
             }
         }
 
+        // 10. Spawn rare Essence crystals in non-start rooms (1 guaranteed + rare 2nd find on deeper floors)
+        val crystalRooms = rooms.filter { it != startRoom }.shuffled(random)
+        var crystalsSpawned = 0
+        val maxCrystals = if (random.nextFloat() < (0.35f + floorNumber * 0.15f)) 2 else 1
+        for (room in crystalRooms) {
+            if (crystalsSpawned >= maxCrystals) break
+            var placed = false
+            for (attempt in 0 until 8) {
+                val cx = (room.x + random.nextInt(room.w)).coerceIn(1, width - 2)
+                val cy = (room.y + random.nextInt(room.h)).coerceIn(1, height - 2)
+                val cPos = GridPos(cx, cy)
+                val tile = tiles[cx][cy]
+                if (cPos != playerStart && cPos != exitPos &&
+                    tile.type == TileType.FLOOR &&
+                    tile.essenceLoot == 0 &&
+                    enemies.none { it.pos == cPos } &&
+                    props.none { it.pos == cPos }
+                ) {
+                    tile.essenceLoot = if (floorNumber >= 3) 2 + random.nextInt(2) else 1 + random.nextInt(2)
+                    crystalsSpawned++
+                    placed = true
+                    break
+                }
+            }
+            if (placed && crystalsSpawned >= maxCrystals) break
+        }
+
         val dilemma = when (floorNumber) {
             1 -> DilemmaCatalog.dilemmas[0]
             2 -> DilemmaCatalog.dilemmas[1]

@@ -1406,6 +1406,237 @@ class ExampleRobolectricTest {
             SoundSynthesizer.resetUiClickStatsForTest()
         }
     }
+
+    @Test
+    fun `overheat fractures scale progressively from 19 down to 0 percent and clear cleanly at 20 percent`() {
+        assertEquals(0f, com.example.engine.EvolutionEngine.overheatSeverityForStability(100), 0.0001f)
+        assertEquals(0f, com.example.engine.EvolutionEngine.overheatSeverityForStability(20), 0.0001f)
+        assertTrue(com.example.engine.OverheatFractureCatalog.activeScreenBranches(0f).isEmpty())
+        assertEquals(0f, com.example.engine.OverheatFractureCatalog.crackReachFraction(0f), 0.0001f)
+
+        val sev19 = com.example.engine.EvolutionEngine.overheatSeverityForStability(19)
+        val sev10 = com.example.engine.EvolutionEngine.overheatSeverityForStability(10)
+        val sev0 = com.example.engine.EvolutionEngine.overheatSeverityForStability(0)
+
+        assertTrue("Expected positive severity at 19%, got $sev19", sev19 in 0.20f..0.30f)
+        assertTrue("Expected higher severity at 10% ($sev10) > 19% ($sev19)", sev10 > sev19)
+        assertEquals(1.0f, sev0, 0.0001f)
+
+        val branches19 = com.example.engine.OverheatFractureCatalog.activeScreenBranches(sev19)
+        val branches10 = com.example.engine.OverheatFractureCatalog.activeScreenBranches(sev10)
+        val branches0 = com.example.engine.OverheatFractureCatalog.activeScreenBranches(sev0)
+
+        assertEquals(4, branches19.size)
+        assertTrue("Expected more active cracks at 10% (${branches10.size} > ${branches19.size})", branches10.size > branches19.size)
+        assertEquals(14, branches0.size)
+
+        // All 5 slots provide valid multi-point fracture geometry
+        MutationSlot.entries.forEach { slot ->
+            val slotCracks = com.example.engine.OverheatFractureCatalog.slotFractureBranches(slot)
+            assertTrue("Slot $slot should have >= 3 crack branches", slotCracks.size >= 3)
+            slotCracks.forEach { b ->
+                val halfClip = com.example.engine.OverheatFractureCatalog.clippedPolyline(b.points, 0.5f)
+                assertTrue(halfClip.size >= 2)
+            }
+        }
+    }
+
+    @Test
+    fun `overheat sins accumulate across overheated turns and mutation overloads, cool down above 20 percent, and purify via essence`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        try {
+            SoundSynthesizer.isMuted = true
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            val player = vm.uiState.value.player
+            player.activeMutations.clear()
+            player.activeSins.clear()
+            player.overheatPressure = 0
+
+            // Stabilize stats baseline
+            player.armor = 5
+            player.sanity = 80
+            player.corruption = 0
+            com.example.engine.EvolutionEngine.recalculatePlayerStats(player)
+            val baselineMaxHp = player.maxHp
+            val baselineAttack = player.totalAttackPower()
+            val baselineArmor = player.totalArmor()
+            val baselineFov = player.fovRadius
+            val baselineMaxAp = player.maxAp
+
+            // Put player into overheat (< 20% stability: 100 - 55 - 30 = 15%)
+            player.sanity = 0
+            player.corruption = 100
+            assertTrue(com.example.engine.EvolutionEngine.isOverheated(player))
+
+            // 1. Two overheated turns build +35 + +35 = 70 pressure (no sin yet)
+            val t1 = com.example.engine.EvolutionEngine.progressOverheatSinsOnTurn(player, 1)
+            assertEquals(35, t1.newPressure)
+            assertNull(t1.engravedSin)
+
+            val t2 = com.example.engine.EvolutionEngine.progressOverheatSinsOnTurn(player, 2)
+            assertEquals(70, t2.newPressure)
+            assertNull(t2.engravedSin)
+
+            // 2. Acquiring another mutation while already overheated adds +50 -> 120 -> engraves Sin #1 with 20 remainder
+            val eye = MutationCatalog.allMutations.first { it.id == "mut_abyssal_eye" }
+            vm.acquireMutation(eye, deductCosts = false)
+            assertEquals(1, vm.uiState.value.player.activeSins.size)
+            assertEquals(20, vm.uiState.value.player.overheatPressure)
+            // HEAD is occupied by eye, so tryEngraveNextSin prefers AVARICE (HEAD)
+            assertEquals(EvolutionSinType.AVARICE, vm.uiState.value.player.activeSins.first().type)
+            assertEquals(90, vm.uiState.value.player.maxSanity)
+
+            // 3. Stabilize back above 20% -> turn progression cools pressure by 20 down to 0
+            player.corruption = 0
+            player.sanity = 80
+            assertFalse(com.example.engine.EvolutionEngine.isOverheated(player))
+            val coolOutcome = com.example.engine.EvolutionEngine.progressOverheatSinsOnTurn(player, 3)
+            assertEquals(0, coolOutcome.newPressure)
+
+            // 4. Verify all 5 Sin stat debuffs and purification via Essence + Biomass + Scrap
+            player.activeMutations.clear()
+            player.activeSins.clear()
+            EvolutionSinType.entries.forEachIndexed { idx, sin ->
+                player.activeSins.add(EvolutionSin(sin, engravedTurn = idx + 1))
+            }
+            com.example.engine.EvolutionEngine.recalculatePlayerStats(player)
+            val stabilityBeforePurify = com.example.engine.EvolutionEngine.evaluateStabilityScoreOnly(player)
+            assertEquals(baselineMaxHp - 15, player.maxHp)
+            assertEquals(baselineAttack - 3, player.totalAttackPower())
+            assertEquals(baselineArmor - 3, player.totalArmor())
+            assertEquals((baselineFov - 2).coerceAtLeast(3), player.fovRadius)
+            assertEquals((baselineMaxAp - 1).coerceAtLeast(1), player.maxAp)
+            assertEquals(90, player.maxSanity)
+
+            // Salvage occult organ grants +3 Essence; ensure enough resources to purify DECAY
+            player.essence = 2
+            player.biomass = 20
+            player.scrap = 20
+            val occultOrgan = HarvestedOrgan(
+                id = "test_occult_organ",
+                name = "Осколок Безодні",
+                subtitle = "Окультний трофей",
+                enemyTitle = "Титан Горнила",
+                sourceArchetype = EnemyArchetype.CRUCIBLE_TITAN,
+                slot = MutationSlot.CORE,
+                category = MutationCategory.OCCULT_SIGIL,
+                trait = EvolutionTrait.TITAN_CORE,
+                salvageBiomass = 4,
+                salvageScrap = 4
+            )
+            player.harvestedOrgans.add(occultOrgan)
+            vm.salvageBioBankOrgan(occultOrgan.id)
+            assertEquals(5, vm.uiState.value.player.essence)
+
+            // Purify DECAY (-1 AP, -5% stability)
+            vm.purifySin(EvolutionSinType.DECAY)
+            val purifiedPlayer = vm.uiState.value.player
+            assertFalse(purifiedPlayer.activeSins.any { it.type == EvolutionSinType.DECAY })
+            assertEquals(0, purifiedPlayer.essence)
+            assertEquals(baselineMaxAp, purifiedPlayer.maxAp)
+            val stabilityAfterPurify = com.example.engine.EvolutionEngine.evaluateStabilityScoreOnly(purifiedPlayer)
+            assertEquals(stabilityBeforePurify + 5, stabilityAfterPurify)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+        }
+    }
+
+    @Test
+    fun `defeated enemies auto-drop essence and harvest salvage grants bonus essence`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        try {
+            SoundSynthesizer.isMuted = true
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            val floor = vm.currentDungeon!!
+            val player = vm.uiState.value.player
+            player.essence = 0
+
+            val targetPos = GridPos(player.pos.x + 1, player.pos.y)
+            floor.tiles[targetPos.x][targetPos.y].type = TileType.FLOOR
+            val cultist = Enemy(
+                id = "essence_cultist",
+                archetype = EnemyArchetype.CHTHONIC_CULTIST,
+                pos = targetPos,
+                currentHp = 2,
+                maxHp = 26,
+                armor = 0
+            )
+            floor.enemies.clear()
+            floor.enemies.add(cultist)
+            floor.props.clear()
+
+            // Killing CHTHONIC_CULTIST grants +2 Essence immediately and sets pendingHarvest
+            vm.executeAttack(cultist, targetPos, SkillCatalog.strikeHeavy)
+            assertTrue(cultist.isDead)
+            assertEquals(2, vm.uiState.value.player.essence)
+            assertNotNull(vm.uiState.value.pendingHarvest)
+
+            // Picking Cultist resource salvage adds +3 bonus Essence -> 5 total
+            val salvageOpt = vm.uiState.value.pendingHarvest!!.options.first { it.isResourceSalvage }
+            assertEquals(3, salvageOpt.bonusEssence)
+            vm.applyHarvestMutation(salvageOpt)
+            assertEquals(5, vm.uiState.value.player.essence)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+        }
+    }
+
+    @Test
+    fun `procedural dungeon spawns rare essence crystals and interactive altars and chests yield essence once`() {
+        val prevMuted = SoundSynthesizer.isMuted
+        try {
+            SoundSynthesizer.isMuted = true
+            // Verify procedural floors consistently spawn >= 1 Essence crystal
+            val floor1 = DungeonGenerator.generateFloor(1, seed = 42L)
+            val crystalTiles = floor1.tiles.flatten().filter { it.essenceLoot > 0 }
+            assertTrue("Expected at least 1 Essence crystal on procedural floor", crystalTiles.isNotEmpty())
+            assertTrue(crystalTiles.all { it.isWalkable })
+
+            val vm = com.example.viewmodel.GameViewModel()
+            vm.startNewGame(Archetype.IRON_DESERTER)
+            val dungeon = vm.currentDungeon!!
+            val player = vm.uiState.value.player
+            player.essence = 0
+            player.currentAp = 10
+
+            // Place a crystal adjacent to player and step onto it
+            val crystalPos = GridPos(player.pos.x + 1, player.pos.y)
+            dungeon.tiles[crystalPos.x][crystalPos.y].type = TileType.FLOOR
+            dungeon.tiles[crystalPos.x][crystalPos.y].essenceLoot = 2
+            dungeon.enemies.clear()
+            dungeon.props.clear()
+
+            vm.movePlayer(1, 0)
+            assertEquals(2, vm.uiState.value.player.essence)
+            assertEquals(0, dungeon.tiles[crystalPos.x][crystalPos.y].essenceLoot)
+
+            // Place an adjacent CHTHONIC_ALTAR and tap it -> +3 Essence once
+            val altarPos = GridPos(crystalPos.x + 1, crystalPos.y)
+            dungeon.tiles[altarPos.x][altarPos.y].type = TileType.CHTHONIC_ALTAR
+            dungeon.tiles[altarPos.x][altarPos.y].isSpecialLooted = false
+            vm.handleTileClick(altarPos)
+            assertEquals(5, vm.uiState.value.player.essence)
+            assertTrue(dungeon.tiles[altarPos.x][altarPos.y].isSpecialLooted)
+
+            // Tapping already looted altar does not double-grant
+            vm.handleTileClick(altarPos)
+            assertEquals(5, vm.uiState.value.player.essence)
+
+            // Place an adjacent RELIC_CHEST and bump into it -> +2 Essence + scrap/biomass once
+            val chestPos = GridPos(crystalPos.x, crystalPos.y + 1)
+            dungeon.tiles[chestPos.x][chestPos.y].type = TileType.RELIC_CHEST
+            dungeon.tiles[chestPos.x][chestPos.y].isSpecialLooted = false
+            val prevScrap = vm.uiState.value.player.scrap
+            vm.movePlayer(0, 1)
+            assertEquals(7, vm.uiState.value.player.essence)
+            assertTrue(vm.uiState.value.player.scrap > prevScrap)
+            assertTrue(dungeon.tiles[chestPos.x][chestPos.y].isSpecialLooted)
+        } finally {
+            SoundSynthesizer.isMuted = prevMuted
+        }
+    }
 }
 
 

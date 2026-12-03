@@ -232,6 +232,9 @@ fun HarvestDialog(
                                 if (opt.corruptionDelta != 0) {
                                     Text("${if (opt.corruptionDelta > 0) "+" else ""}${opt.corruptionDelta}% Спотв.", color = EldritchViolet, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                                 }
+                                if (opt.bonusEssence > 0) {
+                                    Text("+${opt.bonusEssence} ✦ Есенція", color = SanityCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                }
                             }
 
                             if (opt.passiveTrait != null || opt.grantedSkill != null) {

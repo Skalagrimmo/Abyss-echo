@@ -13,6 +13,7 @@ data class HarvestMutationOption(
     val healHp: Int = 0,
     val bonusScrap: Int = 0,
     val bonusBiomass: Int = 0,
+    val bonusEssence: Int = 0,
     val grantedSkill: CombatSkill? = null,
     val passiveTrait: String? = null,
     val slot: MutationSlot = MutationSlot.CORE,
@@ -106,10 +107,11 @@ object HarvestCatalog {
                     ),
                     HarvestMutationOption(
                         title = "Дистилювати антидот",
-                        subtitle = "Відновити +25 ОЗ, +8 Біомаси та очистити -5% Спотворення.",
+                        subtitle = "Відновити +25 ОЗ, +8 Біомаси, +1 Есенцію та очистити -5% Спотворення.",
                         healHp = 25,
                         corruptionDelta = -5,
                         bonusBiomass = 8,
+                        bonusEssence = 1,
                         isResourceSalvage = true
                     )
                 )
@@ -146,9 +148,10 @@ object HarvestCatalog {
                     ),
                     HarvestMutationOption(
                         title = "Розтерти на окультну есенцію",
-                        subtitle = "+20 Біомаси та відновлення +20 Глузду.",
+                        subtitle = "+20 Біомаси, +20 Глузду та +3 Есенції.",
                         sanityDelta = 20,
                         bonusBiomass = 20,
+                        bonusEssence = 3,
                         isResourceSalvage = true
                     )
                 )
@@ -183,8 +186,9 @@ object HarvestCatalog {
                     ),
                     HarvestMutationOption(
                         title = "Розібрати на високоякісний брухт",
-                        subtitle = "+35 Брухту для створення польових інструментів та палива.",
+                        subtitle = "+35 Брухту та +1 Есенція для ритуалу очищення.",
                         bonusScrap = 35,
+                        bonusEssence = 1,
                         isResourceSalvage = true
                     )
                 )
@@ -218,9 +222,10 @@ object HarvestCatalog {
                     ),
                     HarvestMutationOption(
                         title = "Очистити пальне для факела",
-                        subtitle = "+15 Брухту та +15 ОЗ від зігріваючого тепла.",
+                        subtitle = "+15 Брухту, +15 ОЗ та +1 Есенція від залишкового жару.",
                         healHp = 15,
                         bonusScrap = 15,
+                        bonusEssence = 1,
                         isResourceSalvage = true
                     )
                 )

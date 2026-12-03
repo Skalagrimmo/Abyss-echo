@@ -16,12 +16,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.OverheatFractureCatalog
+import com.example.model.EvolutionSin
 import com.example.model.Mutation
 import com.example.model.MutationCategory
 import com.example.model.MutationSlot
@@ -44,6 +49,9 @@ fun AnimatedAnatomicalSlotCard(
     stabilityReport: SlotStabilityReport? = null,
     isSynergyHighlighted: Boolean = false,
     isSynergyConflict: Boolean = false,
+    isOverheated: Boolean = false,
+    overheatSeverity: Float = 0f,
+    engravedSin: EvolutionSin? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,6 +97,26 @@ fun AnimatedAnatomicalSlotCard(
         (slotTier == StabilityTier.UNSTABLE || slotTier == StabilityTier.COLLAPSE)
     val slotStabilityColor = stabilityTierColor(slotTier)
 
+    // Progressive slot fracture intensity & micro-jitter while organism is overheated (< 20%)
+    val slotStrainedInOverheat = isOverheated && (activeMutation != null || isSlotCritical)
+    val slotFractureLevel by animateFloatAsState(
+        targetValue = if (slotStrainedInOverheat) overheatSeverity.coerceAtLeast(0.25f) else 0f,
+        animationSpec = tween(
+            durationMillis = if (isOverheated) 240 else 480,
+            easing = FastOutSlowInEasing
+        ),
+        label = "slot_fracture_${slot.name}"
+    )
+    val jitterPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 190, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "slot_jitter_${slot.name}"
+    )
+
     val isBursting = surgeProgress.value > 0.005f && surgeProgress.value < 0.995f
     val borderColor = when {
         isBursting -> Color.White.copy(alpha = 0.85f)
@@ -103,6 +131,14 @@ fun AnimatedAnatomicalSlotCard(
     Box(
         modifier = modifier
             .heightIn(min = 66.dp)
+            .graphicsLayer {
+                if (slotStrainedInOverheat && overheatSeverity > 0.05f) {
+                    val shiftPx = 1.35.dp.toPx() * overheatSeverity.coerceIn(0.25f, 1f)
+                    val offset = slot.ordinal * 1.15f
+                    translationX = sin(jitterPhase + offset) * shiftPx
+                    translationY = cos(jitterPhase * 1.3f + offset) * (shiftPx * 0.6f)
+                }
+            }
             .testTag("slot_${slot.name.lowercase()}")
             .clip(CutCornerShape(4.dp))
             .background(if (activeMutation != null) SurfaceVariantIron else AbyssalDark)
@@ -213,6 +249,15 @@ fun AnimatedAnatomicalSlotCard(
                 }
             }
 
+            if (engravedSin != null) {
+                drawSinTattooRune(
+                    sinType = engravedSin.type,
+                    auraColor = EldritchViolet,
+                    coreColor = BloodCrimson,
+                    alpha = 0.65f + 0.35f * breath
+                )
+            }
+
             // Integration Surge Burst FX
             if (isBursting) {
                 val p = surgeProgress.value
@@ -265,6 +310,41 @@ fun AnimatedAnatomicalSlotCard(
                     )
                 }
             }
+
+            // Overheat per-slot glowing ember fissures (progressively denser 19% -> 0%, smooth heal on >= 20%)
+            if (slotFractureLevel > 0.01f) {
+                val reach = OverheatFractureCatalog.crackReachFraction(slotFractureLevel)
+                val crackAlpha = (slotFractureLevel * 1.1f).coerceIn(0f, 1f) * (0.72f + 0.28f * breath)
+                val isHealing = !isOverheated
+                OverheatFractureCatalog.slotFractureBranches(slot)
+                    .filter { slotFractureLevel >= it.minSeverity }
+                    .forEach { branch ->
+                        val clipped = OverheatFractureCatalog.clippedPolyline(branch.points, reach)
+                        if (clipped.size >= 2) {
+                            val crackPath = Path().apply {
+                                moveTo(clipped[0].first * w, clipped[0].second * h)
+                                for (i in 1 until clipped.size) {
+                                    lineTo(clipped[i].first * w, clipped[i].second * h)
+                                }
+                            }
+                            drawPath(
+                                path = crackPath,
+                                color = (if (isHealing) SanityCyan else BloodCrimson).copy(alpha = 0.40f * crackAlpha),
+                                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Miter)
+                            )
+                            drawPath(
+                                path = crackPath,
+                                color = (if (isHealing) ToxicGreen else SlagEmber).copy(alpha = 0.88f * crackAlpha),
+                                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter)
+                            )
+                            drawPath(
+                                path = crackPath,
+                                color = (if (isHealing) BoneIvory else ForgeAmber).copy(alpha = 0.85f * crackAlpha),
+                                style = Stroke(width = 0.7.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter)
+                            )
+                        }
+                    }
+            }
         }
 
         Column(
@@ -272,8 +352,12 @@ fun AnimatedAnatomicalSlotCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = slotLabelShort(slot),
-                color = if (activeMutation != null) BoneIvory.copy(alpha = 0.75f) else AshGrey,
+                text = if (engravedSin != null) "⛧ ${slotLabelShort(slot)}" else slotLabelShort(slot),
+                color = when {
+                    engravedSin != null -> BloodCrimson
+                    activeMutation != null -> BoneIvory.copy(alpha = 0.75f)
+                    else -> AshGrey
+                },
                 fontSize = 8.sp,
                 fontFamily = FontFamily.Monospace
             )

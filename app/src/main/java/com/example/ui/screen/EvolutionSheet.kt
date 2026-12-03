@@ -47,6 +47,7 @@ fun EvolutionSheet(
     onSalvageBioBank: (String) -> Unit = {},
     onRemoveSlot: (MutationSlot) -> Unit = {},
     onStabilize: () -> Unit = {},
+    onPurifySin: (EvolutionSinType) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -77,6 +78,9 @@ fun EvolutionSheet(
     }
     val stabilityReport = remember(
         player.activeMutations.toList(),
+        player.activeSins.toList(),
+        player.overheatPressure,
+        player.essence,
         player.corruption,
         player.sanity,
         player.biomass,
@@ -161,6 +165,7 @@ fun EvolutionSheet(
                 ResourceMetric("БРУХТ", "${player.scrap}", ForgeAmber)
                 ResourceMetric("ГЛУЗД", "${player.sanity}", SanityCyan)
                 ResourceMetric("СПОТВОР.", "${player.corruption}%", EldritchViolet)
+                ResourceMetric("ЕСЕНЦ.", "${player.essence}", SanityCyan)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -181,6 +186,14 @@ fun EvolutionSheet(
         OrganismStabilityConsoleCard(
             report = stabilityReport,
             onStabilize = onStabilize
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Overheat Sin Tattoos & Ritual Purification Console
+        SinTattoosConsoleCard(
+            player = player,
+            onPurifySin = onPurifySin
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -207,6 +220,7 @@ fun EvolutionSheet(
                 },
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val overheatSeverity = EvolutionEngine.overheatSeverityForStability(stabilityReport.overallPercent)
             MutationSlot.entries.forEach { slot ->
                 val activeInSlot = player.activeMutations.find { it.slot == slot }
                 val isSlotFocused = inspectedSlot == slot ||
@@ -219,6 +233,9 @@ fun EvolutionSheet(
                     stabilityReport = stabilityReport.slotReports[slot],
                     isSynergyHighlighted = slot in synergyGraph.highlightedSlots,
                     isSynergyConflict = slot in synergyGraph.conflictingSlots,
+                    isOverheated = isOverheated,
+                    overheatSeverity = overheatSeverity,
+                    engravedSin = player.activeSins.find { it.type.boundSlot == slot },
                     onClick = {
                         SoundSynthesizer.playUiClick()
                         val togglingOff = (focusTarget as? EvolutionFocusTarget.SelectedSlot)?.slot == slot
@@ -311,6 +328,16 @@ fun EvolutionSheet(
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            val inspectedSin = player.activeSins.find { it.type.boundSlot == inspectedMutation.slot }
+                            if (inspectedSin != null) {
+                                Text(
+                                    text = "⛧ Тавро: ${inspectedSin.type.title} (${inspectedSin.type.debuffSummary})",
+                                    color = BloodCrimson,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         RetroButton(
@@ -802,7 +829,8 @@ fun EvolutionSheet(
 
         OverheatScreenOverlay(
             isOverheated = isOverheated,
-            coolingPulseProgress = coolingPulseProgress.value
+            coolingPulseProgress = coolingPulseProgress.value,
+            overallPercent = stabilityReport.overallPercent
         )
     }
 }

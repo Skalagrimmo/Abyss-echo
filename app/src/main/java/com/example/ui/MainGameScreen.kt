@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,12 +11,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -24,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.engine.AmbientAudioEngine
+import com.example.engine.EvolutionEngine
 import com.example.model.Archetype
 import com.example.ui.components.AudioMixerOverlay
 import com.example.ui.components.PixelCard
@@ -119,6 +125,7 @@ fun MainGameScreen(
                         onSalvageBioBank = { organId -> viewModel.salvageBioBankOrgan(organId) },
                         onRemoveSlot = { slot -> viewModel.removeSlotMutation(slot) },
                         onStabilize = { viewModel.stabilizeMutations() },
+                        onPurifySin = { sinType -> viewModel.purifySin(sinType) },
                         onBack = { viewModel.navigateTo(ScreenState.DUNGEON) }
                     )
                 }
@@ -250,6 +257,87 @@ private fun DungeonPlayLayout(
                         barColor = ForgeAmber,
                         icon = "🔥"
                     )
+                }
+            }
+
+            val essenceCount = state.player.essence
+            val essenceReady = essenceCount >= EvolutionEngine.SIN_PURIFY_ESSENCE_COST
+            val canPurifyAnySin = state.player.activeSins.isNotEmpty() &&
+                EvolutionEngine.canAffordPurifySin(state.player)
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "⚙️ ${state.player.scrap}",
+                        color = ForgeAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "🧬 ${state.player.biomass}",
+                        color = ToxicGreen,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("hud_essence_indicator")
+                        .clip(CutCornerShape(3.dp))
+                        .background(
+                            when {
+                                canPurifyAnySin -> SanityCyan.copy(alpha = 0.24f)
+                                essenceReady -> EldritchViolet.copy(alpha = 0.20f)
+                                else -> VoidBlack.copy(alpha = 0.72f)
+                            }
+                        )
+                        .border(
+                            width = if (essenceReady) 1.4.dp else 1.dp,
+                            color = when {
+                                canPurifyAnySin -> SanityCyan
+                                essenceReady -> EldritchViolet
+                                else -> BorderMetal
+                            },
+                            shape = CutCornerShape(3.dp)
+                        )
+                        .clickable { viewModel.navigateTo(ScreenState.EVOLUTION_SCREEN) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "✦ Есенція: $essenceCount/${EvolutionEngine.SIN_PURIFY_ESSENCE_COST}",
+                        color = if (essenceReady) SanityCyan else BoneIvory,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (canPurifyAnySin) {
+                        Text(
+                            text = "🕯️ ОЧИСТИТИ",
+                            color = SanityCyan,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    } else if (essenceReady) {
+                        Text(
+                            text = "✓ ГОТОВО",
+                            color = ToxicGreen,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
             }
         }

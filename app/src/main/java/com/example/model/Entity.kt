@@ -8,28 +8,29 @@ enum class EnemyArchetype(
     val range: Int,
     val biomassReward: Int,
     val scrapReward: Int,
+    val essenceReward: Int,
     val glyphChar: Char,
     val colorHex: Long
 ) {
     CRAWLING_SPIDER(
         "Повзуча Спороноска",
-        18, 0, 6, 1, 6, 2, '§', 0xFF4ADE80
+        18, 0, 6, 1, 6, 2, 1, '§', 0xFF4ADE80
     ),
     CHTHONIC_CULTIST(
         "Хтонічний Жрець",
-        26, 1, 9, 2, 8, 4, 'Ж', 0xFFA855F7
+        26, 1, 9, 2, 8, 4, 2, 'Ж', 0xFFA855F7
     ),
     IRON_AUTOMATON(
         "Фабричний Коваль-Автомат",
-        42, 4, 14, 1, 3, 16, 'Ω', 0xFFF59E0B
+        42, 4, 14, 1, 3, 16, 1, 'Ω', 0xFFF59E0B
     ),
     SLAG_HOUND(
         "Шлаковий Птах-Гончак",
-        22, 1, 11, 1, 8, 5, 'ψ', 0xFFEF4444
+        22, 1, 11, 1, 8, 5, 1, 'ψ', 0xFFEF4444
     ),
     CRUCIBLE_TITAN(
         "Титан Горнила (Бос)",
-        110, 6, 24, 2, 35, 45, 'Ψ', 0xFFDC2626
+        110, 6, 24, 2, 35, 45, 5, 'Ψ', 0xFFDC2626
     )
 }
 
@@ -56,7 +57,8 @@ data class Enemy(
     var armor: Int = archetype.armor,
     val statuses: MutableList<StatusEffect> = mutableListOf(),
     var intent: EnemyIntent = EnemyIntent(EnemyIntentType.APPROACH, archetype.baseDamage, null),
-    var isAlerted: Boolean = false
+    var isAlerted: Boolean = false,
+    var essenceGranted: Boolean = false
 ) {
     val isDead: Boolean get() = currentHp <= 0
 
@@ -91,6 +93,8 @@ data class Player(
     val harvestedOrgans: MutableList<HarvestedOrgan> = mutableListOf(),
     val knownSkills: MutableList<CombatSkill> = mutableListOf(),
     val statuses: MutableList<StatusEffect> = mutableListOf(),
+    var overheatPressure: Int = 0,
+    val activeSins: MutableList<EvolutionSin> = mutableListOf(),
     var comboStage: ComboStage = ComboStage.READY,
     var comboHits: Int = 0,
     var archetype: Archetype = Archetype.IRON_DESERTER
@@ -103,12 +107,14 @@ data class Player(
         var bonus = activeMutations.sumOf { it.effectiveAttackPower() }
         if (hasStatus(StatusEffectType.ADRENALINE)) bonus += 5
         if (sanity < 30) bonus += 4 // Frenzy of despair
-        return 10 + bonus
+        val pridePenalty = if (activeSins.any { it.type == EvolutionSinType.PRIDE }) 3 else 0
+        return (10 + bonus - pridePenalty).coerceAtLeast(1)
     }
 
     fun totalArmor(): Int {
         var base = armor + activeMutations.sumOf { it.effectiveArmor() }
         if (hasStatus(StatusEffectType.IRON_SKIN)) base += 4
-        return base
+        val wrathPenalty = if (activeSins.any { it.type == EvolutionSinType.WRATH }) 3 else 0
+        return (base - wrathPenalty).coerceAtLeast(0)
     }
 }

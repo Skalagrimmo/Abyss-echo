@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -276,6 +277,39 @@ fun DungeonCanvas(
                             color = ForgeAmber,
                             radius = tileSize * 0.15f,
                             center = Offset(drawX + tileSize * 0.7f, drawY + tileSize * 0.35f)
+                        )
+                    }
+
+                    // Rare Essence crystal pickup
+                    if (tile.essenceLoot > 0) {
+                        val crystalCx = drawX + tileSize * 0.5f
+                        val crystalCy = drawY + tileSize * 0.5f
+                        val cR = tileSize * 0.24f
+                        drawCircle(
+                            color = SanityCyan.copy(alpha = 0.26f * pulseAlpha),
+                            radius = cR * 1.6f,
+                            center = Offset(crystalCx, crystalCy)
+                        )
+                        val crystalPath = Path().apply {
+                            moveTo(crystalCx, crystalCy - cR)
+                            lineTo(crystalCx + cR * 0.72f, crystalCy)
+                            lineTo(crystalCx, crystalCy + cR)
+                            lineTo(crystalCx - cR * 0.72f, crystalCy)
+                            close()
+                        }
+                        drawPath(
+                            path = crystalPath,
+                            color = EldritchViolet.copy(alpha = 0.92f)
+                        )
+                        drawPath(
+                            path = crystalPath,
+                            color = SanityCyan,
+                            style = Stroke(width = 1.8f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.8f * pulseAlpha),
+                            radius = cR * 0.24f,
+                            center = Offset(crystalCx - cR * 0.14f, crystalCy - cR * 0.22f)
                         )
                     }
 
@@ -1257,38 +1291,54 @@ private fun DrawScope.draw16BitFloor(
             )
         }
         TileType.CHTHONIC_ALTAR -> {
+            val active = !tile.isSpecialLooted
             drawRect(
-                color = Color(0xFF2E1045),
+                color = if (active) Color(0xFF2E1045) else Color(0xFF1F1629),
                 topLeft = Offset(x + tileSize * 0.15f, y + tileSize * 0.15f),
                 size = Size(tileSize * 0.7f, tileSize * 0.7f)
             )
             drawCircle(
-                color = EldritchViolet,
+                color = if (active) EldritchViolet else AshGrey.copy(alpha = 0.45f),
                 radius = tileSize * 0.25f,
                 center = Offset(cx, cy),
                 style = Stroke(width = 2.5f)
             )
+            if (active) {
+                drawCircle(
+                    color = SanityCyan.copy(alpha = 0.75f * pulseAlpha),
+                    radius = tileSize * 0.10f,
+                    center = Offset(cx, cy)
+                )
+            }
         }
         TileType.SMELTER_FORGE -> {
+            val active = !tile.isSpecialLooted
             drawRect(
-                color = Color(0xFF451A03),
+                color = if (active) Color(0xFF451A03) else Color(0xFF26160B),
                 topLeft = Offset(x + tileSize * 0.15f, y + tileSize * 0.15f),
                 size = Size(tileSize * 0.7f, tileSize * 0.7f)
             )
             drawRect(
-                color = ForgeAmber,
+                color = if (active) ForgeAmber else AshGrey.copy(alpha = 0.4f),
                 topLeft = Offset(x + tileSize * 0.3f, y + tileSize * 0.3f),
                 size = Size(tileSize * 0.4f, tileSize * 0.4f)
             )
         }
         TileType.RELIC_CHEST -> {
+            val active = !tile.isSpecialLooted
             drawRect(
-                color = Color(0xFF78350F),
+                color = if (active) Color(0xFF78350F) else Color(0xFF3A2414),
                 topLeft = Offset(x + tileSize * 0.22f, y + tileSize * 0.28f),
                 size = Size(tileSize * 0.56f, tileSize * 0.44f)
             )
             drawRect(
-                color = Color(0xFFFBBF24),
+                color = if (active) SanityCyan.copy(alpha = 0.85f * pulseAlpha) else AshGrey.copy(alpha = 0.35f),
+                topLeft = Offset(x + tileSize * 0.22f, y + tileSize * 0.28f),
+                size = Size(tileSize * 0.56f, tileSize * 0.44f),
+                style = Stroke(width = 1.4f)
+            )
+            drawRect(
+                color = if (active) Color(0xFFFBBF24) else AshGrey.copy(alpha = 0.45f),
                 topLeft = Offset(x + tileSize * 0.44f, y + tileSize * 0.42f),
                 size = Size(tileSize * 0.12f, tileSize * 0.16f)
             )

@@ -24,6 +24,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -32,6 +35,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.EvolutionEngine
+import com.example.engine.OverheatFractureCatalog
 import com.example.model.OrganismStabilityReport
 import com.example.model.StabilityIntegrationDelta
 import com.example.model.StabilityTier
@@ -302,15 +307,29 @@ fun OverheatAlertBanner(
 fun OverheatScreenOverlay(
     isOverheated: Boolean,
     coolingPulseProgress: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    overallPercent: Int = if (isOverheated) 10 else 100
 ) {
     val overheatAlpha by animateFloatAsState(
         targetValue = if (isOverheated) 1f else 0f,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "overheat_overlay_fade"
     )
+    val targetSeverity = if (isOverheated) {
+        EvolutionEngine.overheatSeverityForStability(overallPercent).coerceAtLeast(0.24f)
+    } else {
+        0f
+    }
+    val animatedSeverity by animateFloatAsState(
+        targetValue = targetSeverity,
+        animationSpec = tween(
+            durationMillis = if (isOverheated) 280 else 520,
+            easing = FastOutSlowInEasing
+        ),
+        label = "overheat_fracture_severity"
+    )
     val isCooling = coolingPulseProgress > 0.01f && coolingPulseProgress < 0.99f
-    if (overheatAlpha <= 0.005f && !isCooling) return
+    if (overheatAlpha <= 0.005f && animatedSeverity <= 0.005f && !isCooling) return
 
     val transition = rememberInfiniteTransition(label = "overheat_screen_fx")
     val vignetteBreath by transition.animateFloat(
@@ -388,7 +407,55 @@ fun OverheatScreenOverlay(
             )
         }
 
-        // 4. Cool cyan/emerald recovery discharge flash when stabilized >= 20%
+        // 4. Progressive perimeter & corner glowing fractures (grow 19% -> 0%, retract cleanly on healing)
+        if (animatedSeverity > 0.01f) {
+            val activeBranches = OverheatFractureCatalog.activeScreenBranches(animatedSeverity)
+            val reach = OverheatFractureCatalog.crackReachFraction(animatedSeverity)
+            val crackPulse = 0.72f + 0.28f * scanlineFlicker
+            val crackAlpha = (animatedSeverity * 1.15f).coerceIn(0f, 1f) * crackPulse
+            val isHealing = !isOverheated
+
+            activeBranches.forEach { branch ->
+                val clipped = OverheatFractureCatalog.clippedPolyline(branch.points, reach)
+                if (clipped.size >= 2) {
+                    val path = Path().apply {
+                        moveTo(clipped[0].first * w, clipped[0].second * h)
+                        for (i in 1 until clipped.size) {
+                            lineTo(clipped[i].first * w, clipped[i].second * h)
+                        }
+                    }
+                    // Outer heat aura
+                    drawPath(
+                        path = path,
+                        color = (if (isHealing) SanityCyan else BloodCrimson).copy(alpha = 0.34f * crackAlpha),
+                        style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Miter)
+                    )
+                    // Molten mid fissure
+                    drawPath(
+                        path = path,
+                        color = (if (isHealing) ToxicGreen else SlagEmber).copy(alpha = 0.85f * crackAlpha),
+                        style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter)
+                    )
+                    // Hot core line
+                    drawPath(
+                        path = path,
+                        color = (if (isHealing) BoneIvory else ForgeAmber).copy(alpha = (0.55f + 0.40f * animatedSeverity) * crackAlpha),
+                        style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter)
+                    )
+                    // Glowing ember sparks at inner fracture vertices under severe overload
+                    if (!isHealing && animatedSeverity >= 0.50f && clipped.size >= 3) {
+                        val tip = clipped.last()
+                        drawCircle(
+                            color = ForgeAmber.copy(alpha = 0.85f * crackAlpha),
+                            radius = 2.2.dp.toPx(),
+                            center = Offset(tip.first * w, tip.second * h)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Cool cyan/emerald recovery discharge flash when stabilized >= 20%
         if (isCooling) {
             val fade = (1f - coolingPulseProgress).coerceIn(0f, 1f)
             val maxDim = maxOf(w, h)

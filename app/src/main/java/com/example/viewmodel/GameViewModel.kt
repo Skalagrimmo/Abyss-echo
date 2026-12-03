@@ -273,6 +273,10 @@ class GameViewModel : ViewModel() {
         }
 
         val tile = dungeon.tiles[targetPos.x][targetPos.y]
+        if (tile.type == TileType.CHTHONIC_ALTAR || tile.type == TileType.RELIC_CHEST || tile.type == TileType.SMELTER_FORGE) {
+            interactWithSpecialTile(targetPos, tile)
+            return false
+        }
         if (!tile.isWalkable) return false
 
         val baseStepAp = if (currentP.freeStepsRemaining > 0) 0 else 1
@@ -330,6 +334,21 @@ class GameViewModel : ViewModel() {
             )
             tile.scrapLoot = 0
             tile.biomassLoot = 0
+        }
+
+        if (tile.essenceLoot > 0) {
+            val found = tile.essenceLoot
+            currentP.essence += found
+            tile.essenceLoot = 0
+            SoundSynthesizer.playMutationChime()
+            addFloatingFx(
+                gridX = targetPos.x,
+                gridY = targetPos.y,
+                text = "+$found ✦ Есенція",
+                colorHex = 0xFF06B6D4
+            )
+            triggerBanner("Знайдено кристал: +$found ✦ Есенції", "✦", 0xFF06B6D4)
+            interrupted = true
         }
 
         // Elevator exit
@@ -410,6 +429,24 @@ class GameViewModel : ViewModel() {
             }
         }
 
+        // Interactive procedural shrines, relic chests, and forges
+        if (pos.x in dungeon.tiles.indices && pos.y in dungeon.tiles[0].indices) {
+            val tappedTile = dungeon.tiles[pos.x][pos.y]
+            if (tappedTile.type == TileType.CHTHONIC_ALTAR ||
+                tappedTile.type == TileType.RELIC_CHEST ||
+                tappedTile.type == TileType.SMELTER_FORGE
+            ) {
+                clearRoutePreview()
+                if (player.pos.chebyshevDistance(pos) <= 1) {
+                    interactWithSpecialTile(pos, tappedTile)
+                } else if (tappedTile.isDiscovered) {
+                    SoundSynthesizer.playUiClick()
+                    triggerBanner("Підійдіть ближче, щоб дослідити: ${tappedTile.type.displayName}", "✦", 0xFF06B6D4)
+                }
+                return
+            }
+        }
+
         // Two-tap tactical grid movement: 1st tap previews path + AP cost, 2nd tap executes step-by-step
         val grid = state.tacticalGrid
         val pathToCell = grid.movePaths[pos]
@@ -451,6 +488,46 @@ class GameViewModel : ViewModel() {
         }
 
         clearRoutePreview()
+    }
+
+    private fun interactWithSpecialTile(pos: GridPos, tile: Tile) {
+        val dungeon = currentDungeon ?: return
+        val player = _uiState.value.player
+        if (tile.isSpecialLooted) {
+            SoundSynthesizer.playUiClick()
+            triggerBanner("${tile.type.displayName} вже вичерпано.", "🕯️", 0xFF94A3B8)
+            return
+        }
+
+        tile.isSpecialLooted = true
+        when (tile.type) {
+            TileType.CHTHONIC_ALTAR -> {
+                player.essence += 3
+                player.corruption = (player.corruption + 3).coerceIn(0, player.maxCorruption)
+                SoundSynthesizer.playMutationChime()
+                addFloatingFx(pos.x, pos.y, "+3 ✦ Есенція", 0xFF06B6D4)
+                triggerBanner("Хтонічний вівтар: +3 ✦ Есенції (+3% Спотв.)", "⛧", 0xFFA855F7)
+            }
+            TileType.RELIC_CHEST -> {
+                player.essence += 2
+                player.scrap += 10
+                player.biomass += 8
+                SoundSynthesizer.playMutationChime()
+                addFloatingFx(pos.x, pos.y, "+2 ✦  +10 ⚙️", 0xFF06B6D4)
+                triggerBanner("Іржава скриня: +2 ✦ Есенції, +10 ⚙️, +8 🧬", "🗝️", 0xFFF59E0B)
+            }
+            TileType.SMELTER_FORGE -> {
+                player.essence += 1
+                player.scrap += 12
+                SoundSynthesizer.playHeavySlam()
+                addFloatingFx(pos.x, pos.y, "+1 ✦  +12 ⚙️", 0xFFF59E0B)
+                triggerBanner("Плавильна піч: +1 ✦ Есенції та +12 ⚙️ Брухту", "⚒️", 0xFFF59E0B)
+            }
+            else -> {}
+        }
+
+        _uiState.update { it.copy(player = player.copy()) }
+        refreshTacticalGrid(player.pos)
     }
 
     fun attackEnemy(enemy: Enemy, skill: CombatSkill) {
@@ -557,6 +634,14 @@ class GameViewModel : ViewModel() {
             _uiState.update { it.copy(pendingHarvest = harvest) }
             SoundSynthesizer.playMutationChime()
         }
+        if (result.essenceGained > 0) {
+            addFloatingFx(
+                gridX = targetPos.x,
+                gridY = targetPos.y,
+                text = "+${result.essenceGained} ✦ Есенція",
+                colorHex = 0xFF06B6D4
+            )
+        }
 
         if (player.isDead) {
             _uiState.update { it.copy(currentScreen = ScreenState.GAME_OVER, deathReason = "Загибель у бою") }
@@ -586,12 +671,14 @@ class GameViewModel : ViewModel() {
             player.currentHp = (player.currentHp + option.healHp).coerceAtMost(player.maxHp)
             player.scrap += option.bonusScrap
             player.biomass += option.bonusBiomass
+            player.essence += option.bonusEssence
 
             SoundSynthesizer.playMutationChime()
             if (!wasOverheated && EvolutionEngine.isOverheated(player)) {
                 SoundSynthesizer.playOverheatPulse()
             }
-            triggerBanner("Перероблено: ${option.title}", "⚗️", 0xFF22C55E)
+            val essenceNote = if (option.bonusEssence > 0) " (+${option.bonusEssence} ✦)" else ""
+            triggerBanner("Перероблено: ${option.title}$essenceNote", "⚗️", 0xFF22C55E)
             _uiState.update { current ->
                 current.copy(
                     player = player.copy(),
@@ -652,8 +739,17 @@ class GameViewModel : ViewModel() {
         }
 
         SoundSynthesizer.playMutationChime()
-        if (outcome.success && !wasOverheated && EvolutionEngine.isOverheated(player)) {
-            SoundSynthesizer.playOverheatPulse()
+        if (outcome.success) {
+            if (!wasOverheated && EvolutionEngine.isOverheated(player)) {
+                SoundSynthesizer.playOverheatPulse()
+            } else if (wasOverheated) {
+                val sinOutcome = EvolutionEngine.recordOverheatOverload(player, _uiState.value.turnCount)
+                if (sinOutcome.engravedSin != null) {
+                    SoundSynthesizer.playOverheatPulse()
+                    addFloatingFx(player.pos.x, player.pos.y, "⛧ ${sinOutcome.engravedSin.type.title}", 0xFFA855F7)
+                    sinOutcome.message?.let { triggerBanner(it, "⛧", 0xFFDC2626) }
+                }
+            }
         }
         _uiState.update { current ->
             current.copy(
@@ -705,6 +801,14 @@ class GameViewModel : ViewModel() {
                     isUpgrade = outcome.actionType == EvolutionActionType.UPGRADED_RANK
                 )
             }
+            if (wasOverheated) {
+                val sinOutcome = EvolutionEngine.recordOverheatOverload(player, _uiState.value.turnCount)
+                if (sinOutcome.engravedSin != null) {
+                    SoundSynthesizer.playOverheatPulse()
+                    addFloatingFx(player.pos.x, player.pos.y, "⛧ ${sinOutcome.engravedSin.type.title}", 0xFFA855F7)
+                    sinOutcome.message?.let { triggerBanner(it, "⛧", 0xFFDC2626) }
+                }
+            }
         } else {
             triggerBanner(outcome.message, "⚠️", 0xFFF59E0B)
         }
@@ -714,10 +818,13 @@ class GameViewModel : ViewModel() {
 
     fun salvageBioBankOrgan(organId: String) {
         val player = _uiState.value.player
+        val prevEssence = player.essence
         val (bio, scrap) = EvolutionEngine.salvageBioBankOrgan(player, organId)
-        if (bio > 0 || scrap > 0) {
+        val essenceGain = (player.essence - prevEssence).coerceAtLeast(0)
+        if (bio > 0 || scrap > 0 || essenceGain > 0) {
             SoundSynthesizer.playStrike()
-            triggerBanner("Утилізація: +$bio біомаси, +$scrap брухту", "♻️", 0xFF22C55E)
+            val essenceNote = if (essenceGain > 0) ", +$essenceGain есенції" else ""
+            triggerBanner("Утилізація: +$bio біомаси, +$scrap брухту$essenceNote", "♻️", 0xFF22C55E)
         }
         _uiState.update { it.copy(player = player.copy()) }
     }
@@ -740,6 +847,20 @@ class GameViewModel : ViewModel() {
             SoundSynthesizer.playUiClick()
             SoundSynthesizer.playMutationChime()
             triggerBanner(outcome.message, "🩺", 0xFF22C55E)
+            _uiState.update { it.copy(player = player.copy()) }
+            syncDynamicAudio()
+        } else {
+            triggerBanner(outcome.message, "⚠️", 0xFFF59E0B)
+        }
+    }
+
+    fun purifySin(sinType: EvolutionSinType) {
+        val player = _uiState.value.player
+        val outcome = EvolutionEngine.purifySin(player, sinType)
+        if (outcome.success) {
+            SoundSynthesizer.playUiClick()
+            SoundSynthesizer.playMutationChime()
+            triggerBanner(outcome.message, "🕯️", 0xFF06B6D4)
             _uiState.update { it.copy(player = player.copy()) }
             syncDynamicAudio()
         } else {
@@ -777,6 +898,14 @@ class GameViewModel : ViewModel() {
                 val harvest = HarvestCatalog.generateHarvestFor(enemy.archetype)
                 _uiState.update { it.copy(pendingHarvest = harvest) }
                 SoundSynthesizer.playMutationChime()
+            }
+            if (result.essenceGained > 0) {
+                addFloatingFx(
+                    gridX = enemy.pos.x,
+                    gridY = enemy.pos.y,
+                    text = "+${result.essenceGained} ✦ Есенція",
+                    colorHex = 0xFF06B6D4
+                )
             }
         }
 
@@ -832,6 +961,13 @@ class GameViewModel : ViewModel() {
             }.trim()
             addFloatingFx(player.pos.x, player.pos.y, fxText, fxColor)
             instabilityEffect.message?.let { triggerBanner(it, "☣️", fxColor) }
+        }
+
+        val sinOutcome = EvolutionEngine.progressOverheatSinsOnTurn(player, _uiState.value.turnCount + 1)
+        if (sinOutcome.engravedSin != null) {
+            SoundSynthesizer.playOverheatPulse()
+            addFloatingFx(player.pos.x, player.pos.y, "⛧ ${sinOutcome.engravedSin.type.title}", 0xFFA855F7)
+            sinOutcome.message?.let { triggerBanner(it, "⛧", 0xFFDC2626) }
         }
 
         if (player.isDead) {
@@ -943,6 +1079,14 @@ class GameViewModel : ViewModel() {
                 mutation = resulting,
                 isUpgrade = outcome.actionType == EvolutionActionType.UPGRADED_RANK
             )
+            if (wasOverheated) {
+                val sinOutcome = EvolutionEngine.recordOverheatOverload(player, _uiState.value.turnCount)
+                if (sinOutcome.engravedSin != null) {
+                    SoundSynthesizer.playOverheatPulse()
+                    addFloatingFx(player.pos.x, player.pos.y, "⛧ ${sinOutcome.engravedSin.type.title}", 0xFFA855F7)
+                    sinOutcome.message?.let { triggerBanner(it, "⛧", 0xFFDC2626) }
+                }
+            }
             _uiState.update { it.copy(player = player.copy()) }
             syncDynamicAudio()
         } else {

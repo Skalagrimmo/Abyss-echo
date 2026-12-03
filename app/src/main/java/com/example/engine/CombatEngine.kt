@@ -17,18 +17,28 @@ data class CombatResult(
     val attackFx: AttackVisualFx? = null,
     val explosionFxList: List<ExplosionVisualFx> = emptyList(),
     val enemyAnimFxList: List<EnemyAnimFx> = emptyList(),
+    val essenceGained: Int = 0,
     val logs: List<String>
 )
 
 data class EnemyTurnResult(
     val damageDealtToPlayer: Int = 0,
     val enemyDiedFromThorns: Boolean = false,
+    val essenceGained: Int = 0,
     val attackFx: AttackVisualFx? = null,
     val enemyAnimFx: EnemyAnimFx? = null,
     val logs: List<String> = emptyList()
 )
 
 object CombatEngine {
+
+    private fun awardEnemyKillEssence(enemy: Enemy, player: Player): Int {
+        if (!enemy.isDead || enemy.essenceGranted) return 0
+        enemy.essenceGranted = true
+        val reward = enemy.archetype.essenceReward.coerceAtLeast(0)
+        player.essence += reward
+        return reward
+    }
 
     /**
      * Checks if line-of-sight between from and to is clear using Bresenham's line algorithm.
@@ -570,6 +580,7 @@ object CombatEngine {
 
         var netDmg = rawDmg
         var enemyDied = false
+        var essenceGained = 0
 
         // 1. Direct Enemy Attack
         if (enemy != null && !enemy.isDead) {
@@ -655,6 +666,7 @@ object CombatEngine {
                 enemyDied = true
                 player.scrap += enemy.archetype.scrapReward
                 player.biomass += enemy.archetype.biomassReward
+                essenceGained += awardEnemyKillEssence(enemy, player)
                 tiles[enemy.pos.x][enemy.pos.y].hasBloodSplatter = true
 
                 val soulRank = EvolutionEngine.getTraitRank(player, EvolutionTrait.SOUL_SIPHON)
@@ -670,6 +682,8 @@ object CombatEngine {
             }
         }
 
+        val explosionEssence = intArrayOf(0)
+
         // 2. Direct Prop / Barrel Attack
         val directProp = props.find { !it.isDead && it.pos == targetPos }
         if (directProp != null) {
@@ -677,7 +691,7 @@ object CombatEngine {
             if (directProp.isDead) {
                 destroyedProps.add(directProp)
                 if (directProp.type.isExplosive) {
-                    triggerPropExplosion(directProp, tiles, props, enemies, player, explosionPositions, enemyAnimFxList)
+                    triggerPropExplosion(directProp, tiles, props, enemies, player, explosionPositions, enemyAnimFxList, explosionEssence)
                 }
             }
         }
@@ -704,6 +718,7 @@ object CombatEngine {
                             )
                         )
                         if (aoeEnemy.isDead) {
+                            essenceGained += awardEnemyKillEssence(aoeEnemy, player)
                             tiles[aoePos.x][aoePos.y].hasBloodSplatter = true
                         }
                     }
@@ -715,7 +730,7 @@ object CombatEngine {
                         if (aoeProp.isDead) {
                             destroyedProps.add(aoeProp)
                             if (aoeProp.type.isExplosive) {
-                                triggerPropExplosion(aoeProp, tiles, props, enemies, player, explosionPositions, enemyAnimFxList)
+                                triggerPropExplosion(aoeProp, tiles, props, enemies, player, explosionPositions, enemyAnimFxList, explosionEssence)
                             }
                         }
                     }
@@ -740,6 +755,8 @@ object CombatEngine {
             ExplosionVisualFx(epicenter = pos)
         }
 
+        essenceGained += explosionEssence[0]
+
         return CombatResult(
             damageDealt = netDmg,
             isCritical = isCrit,
@@ -752,6 +769,7 @@ object CombatEngine {
             attackFx = attackFx,
             explosionFxList = explosionFxList,
             enemyAnimFxList = enemyAnimFxList,
+            essenceGained = essenceGained,
             logs = logs
         )
     }
@@ -766,7 +784,8 @@ object CombatEngine {
         enemies: List<Enemy>,
         player: Player,
         explosionHits: MutableList<GridPos>,
-        enemyAnimFxList: MutableList<EnemyAnimFx> = mutableListOf()
+        enemyAnimFxList: MutableList<EnemyAnimFx> = mutableListOf(),
+        explosionEssence: IntArray = intArrayOf(0)
     ) {
         explosionHits.add(barrel.pos)
         val w = tiles.size
@@ -799,6 +818,7 @@ object CombatEngine {
                         )
                     )
                     if (enemyInBlast.isDead) {
+                        explosionEssence[0] += awardEnemyKillEssence(enemyInBlast, player)
                         tiles[pos.x][pos.y].hasBloodSplatter = true
                     }
                 }
@@ -814,7 +834,7 @@ object CombatEngine {
                 if (chainedBarrel != null) {
                     chainedBarrel.currentHp = 0
                     chainedBarrel.isDestroyed = true
-                    triggerPropExplosion(chainedBarrel, tiles, props, enemies, player, explosionHits, enemyAnimFxList)
+                    triggerPropExplosion(chainedBarrel, tiles, props, enemies, player, explosionHits, enemyAnimFxList, explosionEssence)
                 }
             }
         }
@@ -826,17 +846,18 @@ object CombatEngine {
         tiles: Array<Array<Tile>>,
         props: List<TacticalProp>
     ): EnemyTurnResult {
-        if (enemy.isDead) return EnemyTurnResult(0, false, null, null, emptyList())
+        if (enemy.isDead) return EnemyTurnResult(0, false, 0, null, null, emptyList())
 
         // Check stun
         val stun = enemy.statuses.find { it.type == StatusEffectType.STUNNED }
         if (stun != null) {
-            return EnemyTurnResult(0, false, null, null, emptyList())
+            return EnemyTurnResult(0, false, 0, null, null, emptyList())
         }
 
         val dist = enemy.pos.chebyshevDistance(player.pos)
         var damageToPlayer = 0
         var enemyDied = false
+        var essenceGained = 0
         var attackFx: AttackVisualFx? = null
         var enemyAnimFx: EnemyAnimFx? = null
 
@@ -877,6 +898,7 @@ object CombatEngine {
                 enemy.currentHp -= thornsDamage
                 if (enemy.isDead) {
                     enemyDied = true
+                    essenceGained += awardEnemyKillEssence(enemy, player)
                     tiles[enemy.pos.x][enemy.pos.y].hasBloodSplatter = true
                 }
             }
@@ -902,7 +924,7 @@ object CombatEngine {
             EnemyIntent(EnemyIntentType.APPROACH, 0, player.pos)
         }
 
-        return EnemyTurnResult(damageToPlayer, enemyDied, attackFx, enemyAnimFx, emptyList())
+        return EnemyTurnResult(damageToPlayer, enemyDied, essenceGained, attackFx, enemyAnimFx, emptyList())
     }
 
     fun tickStatusesAndEnvironment(

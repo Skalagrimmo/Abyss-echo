@@ -230,6 +230,8 @@ object EvolutionEngine {
         player.harvestedOrgans.removeAll { it.id == organId }
         player.biomass += organ.salvageBiomass
         player.scrap += organ.salvageScrap
+        val bonusEssence = if (organ.category == MutationCategory.OCCULT_SIGIL || organ.sourceArchetype == EnemyArchetype.CRUCIBLE_TITAN) 3 else 1
+        player.essence += bonusEssence
         return organ.salvageBiomass to organ.salvageScrap
     }
 
@@ -249,7 +251,12 @@ object EvolutionEngine {
         val synergies = computeBranchSynergies(player)
         val occultMinorFov = if (synergies.any { it.category == MutationCategory.OCCULT_SIGIL && it.minorActive }) 2 else 0
 
-        val newMaxHp = (player.baseMaxHp + player.activeMutations.sumOf { it.effectiveMaxHp() }).coerceAtLeast(20)
+        val hasGluttonySin = player.activeSins.any { it.type == EvolutionSinType.GLUTTONY }
+        val hasAvariceSin = player.activeSins.any { it.type == EvolutionSinType.AVARICE }
+        val hasDecaySin = player.activeSins.any { it.type == EvolutionSinType.DECAY }
+
+        val gluttonyHpPenalty = if (hasGluttonySin) 15 else 0
+        val newMaxHp = (player.baseMaxHp + player.activeMutations.sumOf { it.effectiveMaxHp() } - gluttonyHpPenalty).coerceAtLeast(20)
         val hpDelta = newMaxHp - oldMaxHp
 
         player.maxHp = newMaxHp
@@ -259,10 +266,16 @@ object EvolutionEngine {
             player.currentHp = newMaxHp.coerceAtLeast(1)
         }
 
+        player.maxSanity = if (hasAvariceSin) 90 else 100
+        player.sanity = player.sanity.coerceIn(0, player.maxSanity)
+
+        val decayApPenalty = if (hasDecaySin) 1 else 0
+        val avariceFovPenalty = if (hasAvariceSin) 2 else 0
+
         player.armor = player.baseArmor
-        player.maxAp = (player.baseMaxAp + player.activeMutations.sumOf { it.effectiveBonusAp() }).coerceAtLeast(2)
+        player.maxAp = (player.baseMaxAp + player.activeMutations.sumOf { it.effectiveBonusAp() } - decayApPenalty).coerceAtLeast(2)
         player.currentAp = player.currentAp.coerceAtMost(player.maxAp + 2)
-        player.fovRadius = (player.baseFovRadius + player.activeMutations.sumOf { it.effectiveFov() } + occultMinorFov).coerceAtLeast(3)
+        player.fovRadius = (player.baseFovRadius + player.activeMutations.sumOf { it.effectiveFov() } + occultMinorFov - avariceFovPenalty).coerceAtLeast(3)
     }
 
     fun computeBranchSynergies(player: Player): List<BranchSynergy> {
@@ -362,6 +375,17 @@ object EvolutionEngine {
     fun isOverheated(report: OrganismStabilityReport): Boolean = report.overallPercent < 20
 
     /**
+     * Progressive overheat severity:
+     * - >= 20%: 0.0 (no cracks)
+     * - 19% -> 0%: scales smoothly from 0.24f (hairline corner cracks) up to 1.0f (dense molten lattice)
+     */
+    fun overheatSeverityForStability(overallPercent: Int): Float {
+        if (overallPercent >= 20) return 0f
+        val deficit = (20 - overallPercent.coerceIn(0, 19)) / 20f
+        return (0.20f + 0.80f * deficit).coerceIn(0.20f, 1.0f)
+    }
+
+    /**
      * Smoothly maps organism stability (0..100%) to procedural whisper intensity (0.0..1.0):
      * - >= 75%: silent (0.0)
      * - 74..20%: smooth quadratic ramp from ~0.02 up to 0.78
@@ -398,8 +422,9 @@ object EvolutionEngine {
         val synergyAnchor = synergies.sumOf { syn ->
             (if (syn.minorActive) 6 else 0) + (if (syn.apexActive) 6 else 0)
         }
+        val sinLoad = if (player.activeSins.any { it.type == EvolutionSinType.DECAY }) 5 else 0
 
-        val overallPercent = (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction + synergyAnchor)
+        val overallPercent = (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction - sinLoad + synergyAnchor)
             .coerceIn(0, 100)
         val overallTier = stabilityTierForPercent(overallPercent)
 
@@ -515,7 +540,8 @@ object EvolutionEngine {
         val synergyAnchor = synergies.sumOf { syn ->
             (if (syn.minorActive) 6 else 0) + (if (syn.apexActive) 6 else 0)
         }
-        return (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction + synergyAnchor).coerceIn(0, 100)
+        val sinLoad = if (player.activeSins.any { it.type == EvolutionSinType.DECAY }) 5 else 0
+        return (100 - corruptionLoad - sanityPenalty - organStrain - branchFriction - sinLoad + synergyAnchor).coerceIn(0, 100)
     }
 
     fun previewStabilityDelta(
@@ -613,6 +639,111 @@ object EvolutionEngine {
             }
             else -> InstabilityTurnEffect(report.tier, 0, 0, null)
         }
+    }
+
+    const val SIN_PURIFY_ESSENCE_COST = 5
+    const val SIN_PURIFY_BIOMASS_COST = 10
+    const val SIN_PURIFY_SCRAP_COST = 10
+    const val TURN_OVERHEAT_PRESSURE_GAIN = 35
+    const val TURN_COOLING_PRESSURE_RELIEF = 20
+    const val OVERLOAD_MUTATION_PRESSURE_GAIN = 50
+
+    private fun tryEngraveNextSin(player: Player, turnCount: Int): EvolutionSin? {
+        val existingTypes = player.activeSins.map { it.type }.toSet()
+        val unbranded = EvolutionSinType.entries.filter { it !in existingTypes }
+        if (unbranded.isEmpty()) return null
+
+        // Prefer engraving onto an occupied anatomical slot first, otherwise pick next available sin
+        val occupiedSlots = player.activeMutations.map { it.slot }.toSet()
+        val chosen = unbranded.firstOrNull { it.boundSlot in occupiedSlots } ?: unbranded.first()
+        val sin = EvolutionSin(type = chosen, engravedTurn = turnCount)
+        player.activeSins.add(sin)
+        recalculatePlayerStats(player)
+        return sin
+    }
+
+    fun progressOverheatSinsOnTurn(player: Player, turnCount: Int): SinProgressionOutcome {
+        if (!isOverheated(player)) {
+            val prev = player.overheatPressure
+            player.overheatPressure = (prev - TURN_COOLING_PRESSURE_RELIEF).coerceAtLeast(0)
+            return SinProgressionOutcome(
+                pressureDelta = player.overheatPressure - prev,
+                newPressure = player.overheatPressure
+            )
+        }
+
+        val prev = player.overheatPressure
+        player.overheatPressure = prev + TURN_OVERHEAT_PRESSURE_GAIN
+        return resolvePressureThreshold(player, prev, turnCount)
+    }
+
+    fun recordOverheatOverload(player: Player, turnCount: Int): SinProgressionOutcome {
+        if (!isOverheated(player)) {
+            return SinProgressionOutcome(0, player.overheatPressure)
+        }
+        val prev = player.overheatPressure
+        player.overheatPressure = prev + OVERLOAD_MUTATION_PRESSURE_GAIN
+        return resolvePressureThreshold(player, prev, turnCount)
+    }
+
+    private fun resolvePressureThreshold(
+        player: Player,
+        prevPressure: Int,
+        turnCount: Int
+    ): SinProgressionOutcome {
+        if (player.overheatPressure >= 100) {
+            val engraved = tryEngraveNextSin(player, turnCount)
+            if (engraved != null) {
+                player.overheatPressure = (player.overheatPressure - 100).coerceIn(0, 99)
+                return SinProgressionOutcome(
+                    pressureDelta = player.overheatPressure - prevPressure,
+                    newPressure = player.overheatPressure,
+                    engravedSin = engraved,
+                    message = "Тавро оверхіту [${engraved.type.title}]: ${engraved.type.debuffSummary}"
+                )
+            } else {
+                player.overheatPressure = 100
+            }
+        }
+        return SinProgressionOutcome(
+            pressureDelta = player.overheatPressure - prevPressure,
+            newPressure = player.overheatPressure
+        )
+    }
+
+    fun canAffordPurifySin(player: Player): Boolean =
+        player.essence >= SIN_PURIFY_ESSENCE_COST &&
+            player.biomass >= SIN_PURIFY_BIOMASS_COST &&
+            player.scrap >= SIN_PURIFY_SCRAP_COST
+
+    fun purifySin(player: Player, sinType: EvolutionSinType): PurifySinOutcome {
+        if (player.activeSins.none { it.type == sinType }) {
+            return PurifySinOutcome(
+                success = false,
+                sinType = sinType,
+                message = "Татуювання не знайдено."
+            )
+        }
+        if (!canAffordPurifySin(player)) {
+            return PurifySinOutcome(
+                success = false,
+                sinType = sinType,
+                message = "Потрібно $SIN_PURIFY_ESSENCE_COST Есенції, $SIN_PURIFY_BIOMASS_COST Біо та $SIN_PURIFY_SCRAP_COST Брухту"
+            )
+        }
+
+        player.essence -= SIN_PURIFY_ESSENCE_COST
+        player.biomass -= SIN_PURIFY_BIOMASS_COST
+        player.scrap -= SIN_PURIFY_SCRAP_COST
+        player.activeSins.removeAll { it.type == sinType }
+        player.overheatPressure = (player.overheatPressure - 30).coerceAtLeast(0)
+        recalculatePlayerStats(player)
+
+        return PurifySinOutcome(
+            success = true,
+            sinType = sinType,
+            message = "Очищено: ${sinType.title} знято з [${sinType.boundSlot.title.substringBefore(" /")}]"
+        )
     }
 
     val pairCombos: List<PairComboSpec> = listOf(
@@ -1000,5 +1131,100 @@ object EvolutionEngine {
             conflictAlerts = conflictAlerts.toList(),
             focusSummary = focusSummary
         )
+    }
+}
+
+data class FractureBranch(
+    val points: List<Pair<Float, Float>>,
+    val minSeverity: Float
+)
+
+object OverheatFractureCatalog {
+    // 14 normalized perimeter & corner cracks keeping center [0.25..0.75] legible
+    val screenPerimeterBranches: List<FractureBranch> = listOf(
+        // Primary corner fissures (visible immediately below 20%)
+        FractureBranch(listOf(0f to 0.06f, 0.07f to 0.09f, 0.11f to 0.15f, 0.18f to 0.18f), 0.15f),
+        FractureBranch(listOf(1f to 0.07f, 0.92f to 0.10f, 0.88f to 0.16f, 0.81f to 0.19f), 0.15f),
+        FractureBranch(listOf(0f to 0.93f, 0.06f to 0.89f, 0.12f to 0.84f, 0.17f to 0.79f), 0.15f),
+        FractureBranch(listOf(1f to 0.92f, 0.93f to 0.88f, 0.88f to 0.82f, 0.82f to 0.78f), 0.15f),
+
+        // Secondary edge fissures (activate < ~15%)
+        FractureBranch(listOf(0.07f to 0.09f, 0.09f to 0.03f, 0.14f to 0.0f), 0.36f),
+        FractureBranch(listOf(0.92f to 0.10f, 0.90f to 0.04f, 0.84f to 0.0f), 0.36f),
+        FractureBranch(listOf(0f to 0.44f, 0.06f to 0.46f, 0.11f to 0.43f, 0.16f to 0.47f), 0.42f),
+        FractureBranch(listOf(1f to 0.56f, 0.94f to 0.54f, 0.89f to 0.58f, 0.84f to 0.55f), 0.42f),
+        FractureBranch(listOf(0.46f to 0f, 0.48f to 0.05f, 0.45f to 0.10f, 0.50f to 0.13f), 0.48f),
+
+        // Deep molten forks (< ~8%)
+        FractureBranch(listOf(0.11f to 0.15f, 0.08f to 0.22f, 0.13f to 0.27f, 0.19f to 0.30f), 0.62f),
+        FractureBranch(listOf(0.88f to 0.16f, 0.91f to 0.23f, 0.86f to 0.28f, 0.80f to 0.31f), 0.62f),
+        FractureBranch(listOf(0f to 0.72f, 0.07f to 0.70f, 0.12f to 0.74f, 0.19f to 0.71f), 0.70f),
+        FractureBranch(listOf(1f to 0.74f, 0.93f to 0.72f, 0.87f to 0.76f, 0.81f to 0.73f), 0.70f),
+        FractureBranch(listOf(0.52f to 1f, 0.50f to 0.94f, 0.54f to 0.89f, 0.49f to 0.85f), 0.76f)
+    )
+
+    fun activeScreenBranches(severity: Float): List<FractureBranch> {
+        if (severity <= 0.01f) return emptyList()
+        return screenPerimeterBranches.filter { severity >= it.minSeverity }
+    }
+
+    fun crackReachFraction(severity: Float): Float {
+        if (severity <= 0.01f) return 0f
+        return (0.35f + 0.65f * severity).coerceIn(0f, 1f)
+    }
+
+    fun slotFractureBranches(slot: MutationSlot): List<FractureBranch> = when (slot) {
+        MutationSlot.HEAD -> listOf(
+            FractureBranch(listOf(0f to 0.18f, 0.28f to 0.30f, 0.46f to 0.24f), 0.15f),
+            FractureBranch(listOf(1f to 0.78f, 0.74f to 0.66f, 0.58f to 0.76f), 0.35f),
+            FractureBranch(listOf(0.28f to 0.30f, 0.34f to 0.55f, 0.22f to 0.74f), 0.62f)
+        )
+        MutationSlot.ARMS -> listOf(
+            FractureBranch(listOf(1f to 0.16f, 0.72f to 0.28f, 0.52f to 0.42f), 0.15f),
+            FractureBranch(listOf(0f to 0.80f, 0.30f to 0.68f, 0.44f to 0.56f), 0.35f),
+            FractureBranch(listOf(0.72f to 0.28f, 0.80f to 0.56f, 0.68f to 0.82f), 0.62f)
+        )
+        MutationSlot.TORSO -> listOf(
+            FractureBranch(listOf(0.18f to 0f, 0.34f to 0.26f, 0.26f to 0.48f), 0.15f),
+            FractureBranch(listOf(0.84f to 1f, 0.66f to 0.74f, 0.75f to 0.52f), 0.35f),
+            FractureBranch(listOf(0.34f to 0.26f, 0.56f to 0.34f, 0.72f to 0.22f), 0.62f)
+        )
+        MutationSlot.LEGS -> listOf(
+            FractureBranch(listOf(0f to 0.34f, 0.26f to 0.42f, 0.42f to 0.62f), 0.15f),
+            FractureBranch(listOf(1f to 0.24f, 0.76f to 0.38f, 0.60f to 0.54f), 0.35f),
+            FractureBranch(listOf(0.26f to 0.42f, 0.18f to 0.70f, 0.32f to 0.90f), 0.62f)
+        )
+        MutationSlot.CORE -> listOf(
+            FractureBranch(listOf(0.82f to 0f, 0.68f to 0.28f, 0.50f to 0.40f), 0.15f),
+            FractureBranch(listOf(0.14f to 1f, 0.32f to 0.72f, 0.46f to 0.58f), 0.35f),
+            FractureBranch(listOf(0.68f to 0.28f, 0.84f to 0.52f, 0.72f to 0.78f), 0.62f)
+        )
+    }
+
+    /**
+     * Truncates a normalized polyline cleanly to `reachFraction` (0..1) of its total segments,
+     * enabling progressive growth with overheat severity and smooth retraction on healing.
+     */
+    fun clippedPolyline(
+        points: List<Pair<Float, Float>>,
+        reachFraction: Float
+    ): List<Pair<Float, Float>> {
+        if (points.size < 2 || reachFraction <= 0.01f) return emptyList()
+        if (reachFraction >= 0.999f) return points
+        val segCount = points.size - 1
+        val scaled = reachFraction.coerceIn(0f, 1f) * segCount
+        val wholeSegs = scaled.toInt().coerceIn(0, segCount - 1)
+        val frac = (scaled - wholeSegs).coerceIn(0f, 1f)
+
+        val result = mutableListOf<Pair<Float, Float>>()
+        for (i in 0..wholeSegs) {
+            result.add(points[i])
+        }
+        val a = points[wholeSegs]
+        val b = points[wholeSegs + 1]
+        result.add(
+            (a.first + (b.first - a.first) * frac) to (a.second + (b.second - a.second) * frac)
+        )
+        return result
     }
 }

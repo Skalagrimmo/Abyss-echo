@@ -10,6 +10,8 @@ data class Tile(
     var hasBloodSplatter: Boolean = false,
     var scrapLoot: Int = 0,
     var biomassLoot: Int = 0,
+    var essenceLoot: Int = 0,
+    var isSpecialLooted: Boolean = false,
     // 16-bit autotiling and decorative styling
     var wallFrontFace: Boolean = false, // Has walkable floor directly to the south
     var wallTopEdge: Boolean = false,   // Has floor or void to the north
