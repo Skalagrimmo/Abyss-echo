@@ -25,7 +25,7 @@ data class EnvironmentSpriteBank(
 
 /**
  * Loads atlas images and their JSON frame maps once. Missing resources fail closed:
- * the existing procedural wall pipes remain visible until the atlases are bundled.
+ * the renderer uses its original procedural wall pipes whenever an atlas or frame is unavailable.
  */
 object EnvironmentSpriteCache {
     @Volatile
