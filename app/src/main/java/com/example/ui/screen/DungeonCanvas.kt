@@ -69,6 +69,7 @@ fun DungeonCanvas(
 
     val context = LocalContext.current
     val enemySpriteBank = remember(context) { EnemySpriteCache.getOrLoad(context) }
+    val environmentSpriteBank = remember(context) { EnvironmentSpriteCache.getOrLoad(context) }
 
     val gridW = tiles.size
     val gridH = tiles[0].size
@@ -250,7 +251,32 @@ fun DungeonCanvas(
                     if (!isStructuralWall) {
                         draw16BitFloor(tile, drawX, drawY, tileSize, pulseAlpha)
                     } else {
-                        draw16BitWall(tile, drawX, drawY, tileSize, torchFlicker)
+                        val fixture = tile.electricalFixture
+                        val atlas = environmentSpriteBank.electricCables
+                        val frame = if (fixture != ElectricalWallFixture.NONE) {
+                            atlas?.frames?.get(fixture.frameKey)
+                        } else {
+                            null
+                        }
+                        // Preserve the original procedural pipe whenever the atlas or frame is unavailable.
+                        draw16BitWall(
+                            tile,
+                            drawX,
+                            drawY,
+                            tileSize,
+                            torchFlicker,
+                            drawProceduralPipe = frame == null
+                        )
+                        if (atlas != null && frame != null) {
+                            drawEnvironmentWallFixture(
+                                atlas = atlas,
+                                frame = frame,
+                                fixture = fixture,
+                                x = drawX,
+                                y = drawY,
+                                tileSize = tileSize
+                            )
+                        }
                     }
 
                     // Downward wall shadow if north tile is a front-facing wall
@@ -771,6 +797,39 @@ fun DungeonCanvas(
 
 // ---------------- 16-BIT TILE RENDERING HELPERS ----------------
 
+private fun DrawScope.drawEnvironmentWallFixture(
+    atlas: EnvironmentSpriteAtlas,
+    frame: AtlasSpriteFrame,
+    fixture: ElectricalWallFixture,
+    x: Float,
+    y: Float,
+    tileSize: Float
+) {
+    if (frame.width <= 0 || frame.height <= 0) return
+
+    // Keep the source aspect ratio and fit the fixture inside the visible wall facade.
+    // Wall tops occupy the upper 38% of the cell; reserve that parapet area.
+    val facadeHeight = tileSize * 0.62f
+    val scale = minOf(
+        tileSize * fixture.maxWidthScale / frame.width,
+        facadeHeight * fixture.maxHeightScale / frame.height
+    )
+    val drawWidth = (frame.width * scale).roundToInt().coerceAtLeast(1)
+    val drawHeight = (frame.height * scale).roundToInt().coerceAtLeast(1)
+    val drawLeft = (x + (tileSize - drawWidth) * 0.5f).roundToInt()
+    val drawTop = (y + tileSize - drawHeight).roundToInt()
+
+    drawImage(
+        image = atlas.image,
+        srcOffset = IntOffset(frame.x, frame.y),
+        srcSize = IntSize(frame.width, frame.height),
+        dstOffset = IntOffset(drawLeft, drawTop),
+        dstSize = IntSize(drawWidth, drawHeight),
+        alpha = 1f,
+        filterQuality = FilterQuality.None
+    )
+}
+
 private data class BiomeTilePalette(
     val wallTop: Color,
     val ironTop: Color,
@@ -863,7 +922,8 @@ private fun DrawScope.draw16BitWall(
     x: Float,
     y: Float,
     tileSize: Float,
-    torchFlicker: Float
+    torchFlicker: Float,
+    drawProceduralPipe: Boolean = true
 ) {
     val palette = paletteForBiome(tile.biome)
     val isIron = tile.type == TileType.IRON_WALL
@@ -1034,7 +1094,7 @@ private fun DrawScope.draw16BitWall(
         }
 
         // Biomechanical horizontal wall pipe
-        if (tile.hasWallPipe) {
+        if (tile.hasWallPipe && drawProceduralPipe) {
             val pipeY = y + topH + faceH * 0.42f
             val pipeH = tileSize * 0.16f
             drawRect(
