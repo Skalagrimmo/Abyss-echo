@@ -807,10 +807,12 @@ private fun DrawScope.drawEnvironmentWallFixture(
 ) {
     if (frame.width <= 0 || frame.height <= 0) return
 
-    // Keep the source aspect ratio and confine the fixture to its wall tile.
+    // Keep the source aspect ratio and fit the fixture inside the visible wall facade.
+    // Wall tops occupy the upper 38% of the cell; reserve that parapet area.
+    val facadeHeight = tileSize * 0.62f
     val scale = minOf(
         tileSize * fixture.maxWidthScale / frame.width,
-        tileSize * fixture.maxHeightScale / frame.height
+        facadeHeight * fixture.maxHeightScale / frame.height
     )
     val drawWidth = (frame.width * scale).roundToInt().coerceAtLeast(1)
     val drawHeight = (frame.height * scale).roundToInt().coerceAtLeast(1)
