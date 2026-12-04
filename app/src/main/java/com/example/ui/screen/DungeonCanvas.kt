@@ -251,7 +251,6 @@ fun DungeonCanvas(
                     if (!isStructuralWall) {
                         draw16BitFloor(tile, drawX, drawY, tileSize, pulseAlpha)
                     } else {
-                        draw16BitWall(tile, drawX, drawY, tileSize, torchFlicker)
                         val fixture = tile.electricalFixture
                         val atlas = environmentSpriteBank.electricCables
                         val frame = if (fixture != ElectricalWallFixture.NONE) {
@@ -259,6 +258,15 @@ fun DungeonCanvas(
                         } else {
                             null
                         }
+                        // Preserve the original procedural pipe whenever the atlas or frame is unavailable.
+                        draw16BitWall(
+                            tile,
+                            drawX,
+                            drawY,
+                            tileSize,
+                            torchFlicker,
+                            drawProceduralPipe = frame == null
+                        )
                         if (atlas != null && frame != null) {
                             drawEnvironmentWallFixture(
                                 atlas = atlas,
@@ -912,7 +920,8 @@ private fun DrawScope.draw16BitWall(
     x: Float,
     y: Float,
     tileSize: Float,
-    torchFlicker: Float
+    torchFlicker: Float,
+    drawProceduralPipe: Boolean = true
 ) {
     val palette = paletteForBiome(tile.biome)
     val isIron = tile.type == TileType.IRON_WALL
@@ -1083,7 +1092,7 @@ private fun DrawScope.draw16BitWall(
         }
 
         // Biomechanical horizontal wall pipe
-        if (tile.hasWallPipe && tile.electricalFixture == ElectricalWallFixture.NONE) {
+        if (tile.hasWallPipe && drawProceduralPipe) {
             val pipeY = y + topH + faceH * 0.42f
             val pipeH = tileSize * 0.16f
             drawRect(
