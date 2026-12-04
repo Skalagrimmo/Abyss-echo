@@ -27,7 +27,7 @@ data class Tile(
     var decal: BiomechDecal = BiomechDecal.NONE,
     var hasWallPipe: Boolean = false,
     var hasWallTendril: Boolean = false,
-    // Purely visual industrial fixture; does not affect collision or tactical state.
+    // Visual-only facade detail; never used by pathfinding, collision, or combat.
     var electricalFixture: ElectricalWallFixture = ElectricalWallFixture.NONE
 ) {
     val isWalkable: Boolean
