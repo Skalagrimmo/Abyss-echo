@@ -629,10 +629,28 @@ object DungeonGenerator {
                                 !tile.hasWallTorch && ((x + y) % 2 == 0)
                         tile.hasWallTendril = (biome == TilesetBiome.FLESH || biome == TilesetBiome.CRUCIBLE) &&
                                 !tile.hasWallTorch && (random.nextFloat() < 0.35f)
+
+                        // Visual-only electrical fixtures. Use a coordinate hash rather than RNG so
+                        // adding decoration never changes enemy, loot, or encounter generation.
+                        val fixtureHash = x * 31 + y * 17 + tile.wallMask * 13 + tile.type.ordinal * 7
+                        tile.electricalFixture = if (
+                            biome == TilesetBiome.STEEL &&
+                            tile.hasWallPipe &&
+                            fixtureHash % 13 == 0
+                        ) {
+                            when ((fixtureHash / 13) % 3) {
+                                0 -> ElectricalWallFixture.RUSTED_PANEL
+                                1 -> ElectricalWallFixture.JUNCTION_BOX
+                                else -> ElectricalWallFixture.WALL_SWITCH
+                            }
+                        } else {
+                            ElectricalWallFixture.NONE
+                        }
                     } else {
                         tile.hasWallTorch = false
                         tile.hasWallPipe = false
                         tile.hasWallTendril = false
+                        tile.electricalFixture = ElectricalWallFixture.NONE
                     }
                 } else {
                     tile.wallMask = 0
@@ -644,6 +662,7 @@ object DungeonGenerator {
                     tile.hasWallTorch = false
                     tile.hasWallPipe = false
                     tile.hasWallTendril = false
+                    tile.electricalFixture = ElectricalWallFixture.NONE
 
                     // 4-bit conduit connection mask for pipes / blood veins / runic seams
                     if (tile.decal == BiomechDecal.FLESH_VEINS ||

@@ -26,7 +26,9 @@ data class Tile(
     var conduitMask: Int = 0,           // 4-bit cardinal mask (N=1, E=2, S=4, W=8) for connected pipes/veins
     var decal: BiomechDecal = BiomechDecal.NONE,
     var hasWallPipe: Boolean = false,
-    var hasWallTendril: Boolean = false
+    var hasWallTendril: Boolean = false,
+    // Purely visual industrial fixture; does not affect collision or tactical state.
+    var electricalFixture: ElectricalWallFixture = ElectricalWallFixture.NONE
 ) {
     val isWalkable: Boolean
         get() = type.isWalkable
